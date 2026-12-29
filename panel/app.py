@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import links
+from . import links, people
 from .core import ApplyError, Panel
 from .store import ValidationError
 
@@ -240,6 +240,62 @@ async def refresh_source(sid: str):
     return await panel.sources.refresh(sid)
 
 
+@app.post("/api/sources/{sid}/groups")
+async def groups_from_source(sid: str):
+    if not panel.store.source(sid):
+        raise HTTPException(404, "Источник не найден")
+    return {"added": await panel.apply(lambda: panel.store.add_groups_from_source(sid))}
+
+
+# --- люди ---------------------------------------------------------------------
+def _person_or_404(pid):
+    p = panel.store.person(pid)
+    if not p:
+        raise HTTPException(404, "Человек не найден")
+    return p
+
+
+@app.post("/api/people")
+async def add_person(request: Request):
+    body = await request.json()
+    p = await panel.apply(lambda: panel.store.add_person(body))
+    panel.event("info", f"добавлен человек «{p['name']}»")
+    return p
+
+
+@app.put("/api/people/{pid}")
+async def update_person(pid: str, request: Request):
+    body = await request.json()
+    _person_or_404(pid)
+    return await panel.apply(lambda: panel.store.update_person(pid, body))
+
+
+@app.delete("/api/people/{pid}")
+async def delete_person(pid: str):
+    p = _person_or_404(pid)
+    await panel.apply(lambda: panel.store.delete_person(pid))
+    panel.event("info", f"удалён человек «{p['name']}»")
+    return {"ok": True}
+
+
+@app.get("/api/people/{pid}/links")
+async def person_links(pid: str):
+    return {"links": people.links(panel.store.state, _person_or_404(pid))}
+
+
+@app.post("/api/people/{pid}/reissue")
+async def reissue_person_keys(pid: str):
+    p = _person_or_404(pid)
+    await panel.apply(lambda: panel.store.revoke_keys(pid))
+    panel.event("info", f"«{p['name']}»: ключи выпущены заново")
+    return {"links": people.links(panel.store.state, _person_or_404(pid))}
+
+
+@app.put("/api/people-server")
+async def put_people_server(request: Request):
+    return await panel.set_people_server(await request.json())
+
+
 # --- группы -------------------------------------------------------------------
 @app.post("/api/groups")
 async def add_group(request: Request):
@@ -441,4 +497,4 @@ async def startup():
 
 @app.on_event("shutdown")
 async def shutdown():
-    await panel.xray.stop()
+    await panel.stop()

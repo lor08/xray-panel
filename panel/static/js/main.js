@@ -1,5 +1,5 @@
 // Точка входа: тема, авторизация, хэш-роутер, опрос статуса.
-import { api, setUnauthorizedHandler, emitStatus, loadState, store, alertError, h } from './core.js';
+import { api, setUnauthorizedHandler, emitStatus, loadState, loadSystem, store, alertError, h } from './core.js';
 import { applyTheme } from './theme.js';
 import { createShell, TABS } from './shell.js';
 import { showLogin } from './login.js';
@@ -10,6 +10,7 @@ const ROUTES = [
   { re: /^\/groups\/([^/]+)$/, tab: 'groups', mod: () => import('./pages/groups.js'), fn: 'createDetailPage' },
   { re: /^\/nodes$/, tab: 'nodes', mod: () => import('./pages/nodes.js') },
   { re: /^\/nodes\/([^/]+)$/, tab: 'nodes', mod: () => import('./pages/nodes.js'), fn: 'createDetailPage' },
+  { re: /^\/people$/, tab: 'people', mod: () => import('./pages/people.js') },
   { re: /^\/traffic$/, tab: 'traffic', mod: () => import('./pages/traffic.js') },
   { re: /^\/logs$/, tab: 'logs', mod: () => import('./pages/logs.js') },
   { re: /^\/settings$/, tab: 'settings', mod: () => import('./pages/settings.js') },
@@ -162,7 +163,7 @@ async function boot() {
 
   loggedOut = false;
   try {
-    await loadState(true);
+    await Promise.all([loadState(true), loadSystem(true)]);
   } catch (e) {
     if (e && e.status === 401) { toLogin(); return; }
     console.error(e);

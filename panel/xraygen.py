@@ -4,6 +4,8 @@
 балансировщик группы = b-<gid>, тестовый inbound узла = t-<nid> (127.0.0.1, http).
 """
 
+from . import people
+
 API_PORT = 10085
 METRICS_PORT = 10086
 TEST_PORT_BASE = 20100
@@ -133,6 +135,17 @@ def _dns_rule(servers, target):
     return out
 
 
+def _traffic_of(groups, with_people):
+    """Условия «трафик этих групп»: их порты и, отдельно, ключи людей."""
+    if not groups:
+        return []
+    sources = [{"inboundTag": [g["id"] for g in groups]}]
+    shared = [g for g in groups if people.is_shared(g)]
+    if with_people and shared:
+        sources.append({"inboundTag": [people.INBOUND_TAG], "user": [people.group_users(g) for g in shared]})
+    return sources
+
+
 def nodes_only(nodes):
     """Минимальный конфиг, чтобы проверить сами узлы через `xray -test`."""
     return {"outbounds": [node_outbound(n) for n in nodes]}
@@ -158,6 +171,7 @@ def build(state, server_mode=False):
     nodes = [n for n in state["nodes"] if n["enabled"]]
     alive_ids = {n["id"] for n in nodes}
     groups = [g for g in state["groups"] if g["enabled"]]
+    with_people = server_mode and state["peopleServer"]["enabled"]
 
     inbounds, rules, balancers = [], [], []
     test_ports = {}
@@ -215,14 +229,18 @@ def build(state, server_mode=False):
         rules.append({"ip": ["geoip:private"], "outboundTag": "direct"})
     if routing["proxyDomains"]:
         for g in groups:
-            rules.append({"inboundTag": [g["id"]], "domain": _domains(routing["proxyDomains"]), **targets[g["id"]]})
+            for source in _traffic_of([g], with_people):
+                rules.append({**source, "domain": _domains(routing["proxyDomains"]), **targets[g["id"]]})
 
-    geo_groups = [g["id"] for g in groups if g["routing"] == "geo"]
-    if geo_groups:
-        rules.append({"inboundTag": geo_groups, "domain": ["geosite:category-ru"], "outboundTag": "direct"})
-        rules.append({"inboundTag": geo_groups, "ip": ["geoip:ru"], "outboundTag": "direct"})
+    for source in _traffic_of([g for g in groups if g["routing"] == "geo"], with_people):
+        rules.append({**source, "domain": ["geosite:category-ru"], "outboundTag": "direct"})
+        rules.append({**source, "ip": ["geoip:ru"], "outboundTag": "direct"})
     for g in groups:
-        rules.append({"inboundTag": [g["id"]], **targets[g["id"]]})
+        for source in _traffic_of([g], with_people):
+            rules.append({**source, **targets[g["id"]]})
+    if with_people:     # ключ без маршрута не должен попасть в выход по умолчанию
+        inbounds.append(people.inbound(state))
+        rules.append({"inboundTag": [people.INBOUND_TAG], "outboundTag": "block"})
 
     inbounds.insert(0, {"tag": "api", "listen": "127.0.0.1", "port": API_PORT,
                         "protocol": "dokodemo-door", "settings": {"address": "127.0.0.1"}})
@@ -233,7 +251,8 @@ def build(state, server_mode=False):
         "metrics": {"tag": "metrics", "listen": f"127.0.0.1:{METRICS_PORT}"},
         "stats": {},
         "policy": {
-            "levels": {"0": {"handshake": 8, "connIdle": 300}},
+            "levels": {"0": {"handshake": 8, "connIdle": 300,
+                             "statsUserUplink": True, "statsUserDownlink": True}},
             "system": {"statsInboundUplink": True, "statsInboundDownlink": True,
                        "statsOutboundUplink": True, "statsOutboundDownlink": True},
         },

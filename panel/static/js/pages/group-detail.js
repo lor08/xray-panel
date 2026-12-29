@@ -196,7 +196,7 @@ export function createDetailPage(ctx) {
     });
 
     const sec = section('Настройки',
-      [nameR, portR, listenR, udpR, stratR, fbR, routeR, userR, passR, enabledR],
+      [nameR, portR, listenR, udpR, stratR, group.people === 'none' ? fbR : null, routeR, userR, passR, enabledR],
       'Логин и пароль необязательны — если заданы, порт потребует SOCKS-авторизацию.');
     sec.appendChild(h('div.btn-row', { style: 'margin-top:14px' }, saveBtn));
     return sec;

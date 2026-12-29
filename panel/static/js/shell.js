@@ -1,5 +1,5 @@
 // Каркас приложения: боковая панель (десктоп) / таб-бар (телефон), контейнер страниц, шапка страницы.
-import { h, clear } from './core.js';
+import { h, clear, store } from './core.js';
 import { icon } from './lib/icons.js';
 import { STYLES, STYLE_LABELS, THEME_LABELS, getStyle, getTheme, setStyle, setTheme } from './theme.js';
 
@@ -7,6 +7,7 @@ export const TABS = [
   { id: 'overview', path: '/overview', label: 'Обзор', icon: 'overview' },
   { id: 'groups', path: '/groups', label: 'Группы', icon: 'groups' },
   { id: 'nodes', path: '/nodes', label: 'Узлы', icon: 'nodes' },
+  { id: 'people', path: '/people', label: 'Люди', icon: 'users', serverOnly: true },
   { id: 'traffic', path: '/traffic', label: 'Трафик', icon: 'traffic' },
   { id: 'logs', path: '/logs', label: 'Журнал', icon: 'logs' },
   { id: 'settings', path: '/settings', label: 'Настройки', icon: 'settings' },
@@ -58,8 +59,9 @@ export function createShell(rootEl, onNavigate) {
     return b;
   }
 
+  const tabs = TABS.filter((t) => !t.serverOnly || (store.system && store.system.serverMode));
   const nav = h('div.sidebar-nav');
-  TABS.forEach((t) => nav.appendChild(tabBtn(t)));
+  tabs.forEach((t) => nav.appendChild(tabBtn(t)));
   const sidebar = h('nav.sidebar',
     h('div.sidebar-brand',
       h('span.brand-mark', h('img', { attrs: { src: '/static/icon.svg', alt: '' } })),
@@ -70,7 +72,7 @@ export function createShell(rootEl, onNavigate) {
   brandSub.textContent = location.hostname || '';
 
   const tabbarInner = h('div.tabbar-inner');
-  TABS.forEach((t) => tabbarInner.appendChild(tabBtn(t)));
+  tabs.forEach((t) => tabbarInner.appendChild(tabBtn(t)));
   const tabbar = h('nav.tabbar', tabbarInner);
 
   const shell = h('div.shell', sidebar, body, tabbar);

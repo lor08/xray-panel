@@ -3,14 +3,15 @@ import asyncio
 import collections
 import json
 import os
+import secrets
 import socket
 import time
 
 import httpx
 
-from . import feed, xraygen
+from . import feed, people, xraygen
 from .sources import Sources
-from .store import Store, ValidationError
+from .store import Store, ValidationError, clean_people_server
 from .xray import Xray
 
 SAMPLE = 5            # шаг истории трафика, с
@@ -59,6 +60,8 @@ class Panel:
         self._acc_ts = time.time()
         self.totals = collections.defaultdict(lambda: {"up": 0, "down": 0})
         self.days = self.load_json("traffic.json", {})
+        self.people_traffic = self.load_json("people.json", {"days": {}, "lastSeen": {}})
+        self.people_rates = {}        # id человека -> (up/s, down/s)
         # подключения
         self.recent = collections.deque(maxlen=200)
         self.clients = {}
@@ -129,6 +132,7 @@ class Panel:
             snap = self.store.snapshot()
             try:
                 result = mutate()
+                self.store.issue_keys()
                 config, meta = self._build()
                 ok, out = await self.xray.test_config(config)
                 if not ok:
@@ -144,7 +148,7 @@ class Panel:
             self.meta = meta
             self.xray.write_config(config)
             if restart is None:
-                restart = config != self.running_config
+                restart = config != self.running_config and not await self._update_people(config)
             if restart:
                 await self.xray.restart()
                 self.running_config = config
@@ -152,6 +156,41 @@ class Panel:
                 self._prev_stats = None
             await self._apply_overrides()
             return result
+
+    async def _update_people(self, config):
+        """Если изменились только люди, обновить их в работающем xray, не обрывая остальных."""
+        if not self.xray.running or _without_clients(config) != _without_clients(self.running_config):
+            return False
+        old, new = _clients(self.running_config), _clients(config)
+        gone = [email for email, client in old.items() if new.get(email) != client]
+        fresh = [client for email, client in new.items() if old.get(email) != client]
+        if gone and not await self.xray.remove_users(people.INBOUND_TAG, gone):
+            return False
+        if fresh:
+            inbound = _people_inbound(config)
+            fresh_only = inbound | {"settings": inbound["settings"] | {"clients": fresh}}
+            if not await self.xray.add_users(fresh_only):
+                return False
+        self.running_config = config
+        return True
+
+    async def set_people_server(self, data):
+        if data.get("enabled") and not self.server_mode:
+            raise ApplyError("Вход для людей работает только в режиме публичного сервера (server_mode)")
+        current = self.store.state["peopleServer"]
+        keys = {k: current[k] for k in ("privateKey", "publicKey", "shortId")}
+        if not keys["privateKey"]:
+            keys["privateKey"], keys["publicKey"] = await self.xray.new_reality_keys()
+            keys["shortId"] = secrets.token_hex(8)
+
+        def mutate():
+            self.store.state["peopleServer"] = clean_people_server(current | data | keys)
+        await self.apply(mutate)
+        return self.store.state["peopleServer"]
+
+    async def stop(self):
+        await self.xray.stop()
+        self._save_traffic()
 
     async def restart_xray(self):
         async with self.lock:
@@ -254,7 +293,8 @@ class Panel:
 
     def _account(self, stats, now):
         cur = {"outbound": {k: (v.get("uplink", 0), v.get("downlink", 0)) for k, v in stats.get("outbound", {}).items()},
-               "inbound": {k: (v.get("uplink", 0), v.get("downlink", 0)) for k, v in stats.get("inbound", {}).items()}}
+               "inbound": {k: (v.get("uplink", 0), v.get("downlink", 0)) for k, v in stats.get("inbound", {}).items()},
+               "user": {k: (v.get("uplink", 0), v.get("downlink", 0)) for k, v in stats.get("user", {}).items()}}
         prev, dt = self._prev_stats, now - self._prev_ts
         self._prev_stats, self._prev_ts = cur, now
         if prev is None or dt <= 0:
@@ -284,6 +324,7 @@ class Panel:
         for tag, (u, d) in cur["inbound"].items():
             pu, pd = prev["inbound"].get(tag, (0, 0))
             self.group_rates[tag] = (max(0, u - pu) / dt, max(0, d - pd) / dt)
+        self._account_people(cur["user"], prev["user"], today, now, dt)
         self.total_rate = (tot_up / dt, tot_down / dt)
         self._acc_total[0] += tot_up
         self._acc_total[1] += tot_down
@@ -299,12 +340,50 @@ class Panel:
             self._acc_total = [0, 0]
             self._acc_ts = now
 
+    def _account_people(self, current, previous, today, now, dt):
+        self.people_rates = {}
+        for email, (up, down) in current.items():
+            old_up, old_down = previous.get(email, (0, 0))
+            used_up, used_down = max(0, up - old_up), max(0, down - old_down)
+            if not used_up and not used_down:
+                continue
+            pid, gid = people.split_email(email)
+            record = self.people_traffic["days"].setdefault(today, {}).setdefault(email, {"up": 0, "down": 0})
+            record["up"] += used_up
+            record["down"] += used_down
+            self.people_traffic["lastSeen"][pid] = int(now)
+            for rates, key in ((self.people_rates, pid), (self.group_rates, gid)):
+                rate_up, rate_down = rates.get(key, (0, 0))
+                rates[key] = (rate_up + used_up / dt, rate_down + used_down / dt)
+
     async def _persist_loop(self):
         while True:
             await asyncio.sleep(60)
-            keep = sorted(self.days)[-31:]
-            self.days = {k: self.days[k] for k in keep}
-            self.save_json("traffic.json", self.days)
+            self._save_traffic()
+
+    def _save_traffic(self):
+        self.days = _last_month(self.days)
+        self.people_traffic["days"] = _last_month(self.people_traffic["days"])
+        self.save_json("traffic.json", self.days)
+        self.save_json("people.json", self.people_traffic)
+
+    def _people_status(self):
+        """Трафик за последние 31 день, скорость и последняя активность каждого человека."""
+        status = {}
+        for p in self.store.people:
+            up, down = self.people_rates.get(p["id"], (0, 0))
+            status[p["id"]] = {"lastSeen": self.people_traffic["lastSeen"].get(p["id"]),
+                               "upRate": round(up), "downRate": round(down), "up": 0, "down": 0, "groups": {}}
+        for day in self.people_traffic["days"].values():
+            for email, used in day.items():
+                pid, gid = people.split_email(email)
+                if pid not in status:
+                    continue
+                group = status[pid]["groups"].setdefault(gid, {"up": 0, "down": 0})
+                for total in (status[pid], group):
+                    total["up"] += used["up"]
+                    total["down"] += used["down"]
+        return status
 
     # --- журнал подключений --------------------------------------------------
     def _on_line(self, item, acc):
@@ -392,7 +471,8 @@ class Panel:
             "traffic": {"upRate": round(self.total_rate[0]), "downRate": round(self.total_rate[1]),
                         "up": sum(t["up"] for t in self.totals.values()),
                         "down": sum(t["down"] for t in self.totals.values())},
-            "groups": groups, "nodes": nodes, "sources": self.sources.status, "events": list(self.events)[:20],
+            "groups": groups, "nodes": nodes, "sources": self.sources.status,
+            "people": self._people_status(), "events": list(self.events)[:20],
         }
 
     def traffic(self):
@@ -562,6 +642,26 @@ class Panel:
         if o and not o.get("alive") and o.get("last_error_reason"):
             logs.append("observatory: " + o["last_error_reason"])
         return res | {"verdict": verdict, "steps": steps, "logs": logs[-30:], "duration": _ms(t_start)}
+
+
+def _last_month(days):
+    return {day: days[day] for day in sorted(days)[-31:]}
+
+
+def _people_inbound(config):
+    return next((i for i in config["inbounds"] if i["tag"] == people.INBOUND_TAG), None)
+
+
+def _clients(config):
+    inbound = _people_inbound(config)
+    return {c["email"]: c for c in inbound["settings"]["clients"]} if inbound else {}
+
+
+def _without_clients(config):
+    if not config:
+        return None
+    return config | {"inbounds": [i | {"settings": i["settings"] | {"clients": []}} if i["tag"] == people.INBOUND_TAG
+                                  else i for i in config["inbounds"]]}
 
 
 def _ms(t):

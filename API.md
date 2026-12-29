@@ -34,6 +34,8 @@ Group:
   "strategy": "priority|leastPing|random",  // priority = первый живой по порядку
   "fallback": "direct|block",               // куда, если все узлы мертвы
   "pinned": null,                           // id узла или "direct" — ручное закрепление
+  "people": "none|all|selected",            // кому из людей доступна; если не none, fallback всегда block
+  "autoFrom": null,                         // {source, profile}: новые серверы этой страны добавляются сами
   "routing": "geo|all",                     // geo: РФ/локальное напрямую; all: всё в группу
   "username": "", "password": "" }          // необязательная SOCKS/HTTP авторизация на порту
 ```
@@ -47,6 +49,16 @@ Source (подписка с автообновлением):
 ```
 Содержимое: ссылки, base64 или Xray JSON. Узлы сохраняют id, места в группах, `name` (если переименован), `note`
 и `enabled`. Узел, пропавший из подписки, удаляется через 7 дней.
+
+Person (человек) и вход для людей (только в `server_mode`):
+```json
+{ "id": "p1a2b3c", "name": "Мама", "enabled": true, "note": "",
+  "overrides": {"<id группы>": true},         // отличия от общего набора (people: all)
+  "keys": {"<id группы>": "<uuid>"} }         // выдаёт сервер, изменить через API нельзя
+{ "enabled": true, "address": "vpn.example.com", "port": 443, "serverName": "vpn.example.com",
+  "target": "vpn.example.com:443", "privateKey": "", "publicKey": "", "shortId": "" }   // ключи создаёт сервер
+```
+Изменения людей применяются в работающем xray, без перезапуска. Сайты, которые они открывают, не записываются.
 
 Routing (глобальные правила, применяются ко всем группам, выше гео-правил):
 ```json
@@ -85,13 +97,15 @@ Settings:
                        "tspu": {"blocked":false, "checkedAt":1791966509, "location":"Дронтен, Нидерланды", "org":"Serverius", "error":""} | null } },
   "sources": { "<id>": { "lastTry":1791966509, "lastOk":1791966509, "error":"", "count":33, "notes":["…"],
                          "usage": {"upload":0,"download":0,"total":0,"expire":0} } },
+  "people": { "<id>": { "lastSeen":1791966509, "upRate":0, "downRate":0, "up":0, "down":0,   // байты за 31 день
+                        "groups": {"<id группы>": {"up":0,"down":0}} } },
   "events": [ {"ts":1791966509, "level":"info|warn|error", "text":"основной: NL-Reality → DE-Reality"} ]   // последние 20, новые первыми
 }
 ```
 `alive:null` — ещё не проверялся.
 
 Полное состояние
-- `GET /api/state` → `{nodes:[Node], groups:[Group], sources:[Source], routing:Routing, settings:Settings}`
+- `GET /api/state` → `{nodes:[Node], groups:[Group], sources:[Source], people:[Person], peopleServer, routing:Routing, settings:Settings}`
 
 Узлы (изменения применяются сразу: генерация конфига → `xray -test` → перезапуск; при ошибке 400 с текстом)
 - `POST   /api/nodes` Node(без id) → Node
@@ -116,6 +130,15 @@ Settings:
 - `PUT    /api/sources/{id}` Source → `{source, status}` (новые `url`, `userAgent` или `hwid` — сразу обновляется)
 - `DELETE /api/sources/{id}` → `{ok}` (вместе с узлами)
 - `POST   /api/sources/{id}/refresh` → status
+- `POST   /api/sources/{id}/groups` → `{added:[Group]}` (группа на каждую страну)
+
+Люди
+- `POST   /api/people` Person(без id) → Person
+- `PUT    /api/people/{id}` Person → Person
+- `DELETE /api/people/{id}` → `{ok}`
+- `GET    /api/people/{id}/links` → `{links:[{group, name, link}]}`
+- `POST   /api/people/{id}/reissue` → `{links}` (старые ссылки перестают работать)
+- `PUT    /api/people-server` настройки входа → они же
 
 Группы
 - `POST   /api/groups` Group(без id) → Group

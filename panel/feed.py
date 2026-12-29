@@ -84,7 +84,7 @@ def _parse_profiles(data):
         for number, outbound in enumerate(outbounds, 1):
             title = f"{name} {number}" if len(outbounds) > 1 else name
             try:
-                nodes.append(outbound_to_node(outbound, title))
+                nodes.append(outbound_to_node(outbound, title) | {"sourceProfile": name})
             except ValueError as e:
                 errors.append(f"{title}: {e}")
     return nodes, errors

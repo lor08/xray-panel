@@ -1,6 +1,7 @@
 """Запуск xray как дочернего процесса, сбор журнала, API-вызовы и метрики."""
 import asyncio
 import collections
+import contextlib
 import json
 import os
 import re
@@ -8,7 +9,7 @@ import tempfile
 import time
 import urllib.request
 
-from . import xraygen
+from . import people, xraygen
 
 LEVEL_RE = re.compile(r"\[(Debug|Info|Warning|Error)\]")
 ACCESS_RE = re.compile(
@@ -52,18 +53,23 @@ class Xray:
             self.version = "не найден"
         return self.version
 
-    async def test_config(self, config):
-        """Проверить конфиг через `xray run -test`. Возвращает (ok, вывод)."""
+    @contextlib.contextmanager
+    def _temp_config(self, config):
         fd, path = tempfile.mkstemp(dir=self.dir, prefix="test-", suffix=".json")
         try:
             with open(fd, "w") as f:
                 json.dump(config, f, ensure_ascii=False, indent=1)
+            yield path
+        finally:
+            os.unlink(path)
+
+    async def test_config(self, config):
+        """Проверить конфиг через `xray run -test`. Возвращает (ok, вывод)."""
+        with self._temp_config(config) as path:
             p = await asyncio.create_subprocess_exec(
                 self.binary, "run", "-test", "-c", path, env=self.env(),
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
             out, _ = await p.communicate()
-        finally:
-            os.unlink(path)
         text = out.decode("utf-8", "replace")
         lines = [ln for ln in text.splitlines() if ln.strip() and not any(s in ln for s in ("Reading config", "[Warning]", "Penetrates Everything", "unified platform"))]
         return p.returncode == 0, "\n".join(lines[-15:])
@@ -138,6 +144,8 @@ class Xray:
         self.seq += 1
         m = LEVEL_RE.search(text)
         acc = ACCESS_RE.search(text) if not m else None
+        if acc and acc.group("inb") == people.INBOUND_TAG:
+            return      # какие сайты открывают люди, не записываем
         level = m.group(1).lower() if m else ("access" if acc else "info")
         body = TS_RE.sub("", text)
         node = NODE_TAG_RE.search(body)
@@ -170,6 +178,23 @@ class Xray:
         if target:
             return await self.api("bo", "-b", balancer, target)
         return await self.api("bo", "-b", balancer, "-r")
+
+    async def add_users(self, inbound):
+        """Добавить клиентов inbound в работающий xray."""
+        with self._temp_config({"inbounds": [inbound]}) as path:
+            ok, out = await self.api("adu", path)
+        return ok and f"Added {len(inbound['settings']['clients'])} user(s)" in out
+
+    async def remove_users(self, tag, emails):
+        ok, out = await self.api("rmu", f"-tag={tag}", *emails)
+        return ok and f"Removed {len(emails)} user(s)" in out
+
+    async def new_reality_keys(self):
+        """→ (приватный, публичный)."""
+        p = await asyncio.create_subprocess_exec(self.binary, "x25519", stdout=asyncio.subprocess.PIPE)
+        out, _ = await p.communicate()
+        values = dict(line.split(": ", 1) for line in out.decode().splitlines() if ": " in line)
+        return values["PrivateKey"], values["Password (PublicKey)"]
 
     def metrics(self):
         """Синхронно (вызывать в потоке): /debug/vars → (observatory, stats)."""

@@ -2,7 +2,11 @@
 import copy
 import json
 import os
+import re
 import secrets
+import uuid
+
+from . import people
 
 NODE_DEFAULTS = {
     "name": "", "enabled": True, "note": "",
@@ -16,7 +20,7 @@ NODE_DEFAULTS = {
     "extra": None,  # дополнительные параметры XHTTP
     "raw": None,
     # узел из источника: чей он, как назывался там и когда оттуда пропал
-    "source": "", "sourceName": "", "missingSince": 0,
+    "source": "", "sourceName": "", "sourceProfile": "", "missingSince": 0,
 }
 
 SOURCE_DEFAULTS = {
@@ -35,6 +39,21 @@ GROUP_DEFAULTS = {
     "name": "", "enabled": True, "listen": "0.0.0.0", "port": 7891, "udp": True,
     "nodes": [], "strategy": "priority", "fallback": "direct", "pinned": None,
     "routing": "geo", "username": "", "password": "",
+    "people": "none",  # кому из людей доступна: none | all | selected
+    "autoFrom": None,  # {"source", "profile"}: новые серверы этой страны добавляются сами
+}
+
+PERSON_DEFAULTS = {
+    "name": "", "enabled": True, "note": "",
+    "overrides": {},  # id группы → True/False: отличия от общего набора
+    "keys": {},  # id группы → UUID, выдаёт панель
+}
+
+PEOPLE_SERVER_DEFAULTS = {
+    "enabled": False, "port": 443,
+    "address": "",  # куда подключаются устройства
+    "serverName": "", "target": "",  # маскировка REALITY
+    "privateKey": "", "publicKey": "", "shortId": "",
 }
 
 ROUTING_DEFAULTS = {
@@ -55,6 +74,8 @@ SETTINGS_DEFAULTS = {
     "geositeURL": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat",
 }
 
+PEOPLE_ACCESS = ("none", "all", "selected")
+FIRST_GROUP_PORT = 7891
 STRATEGIES = ("priority", "leastPing", "random")
 PROTOCOLS = ("vless", "vmess", "trojan", "shadowsocks", "socks", "http")
 NETWORKS = ("tcp", "ws", "grpc", "xhttp", "httpupgrade")
@@ -75,7 +96,7 @@ def new_id(prefix, taken):
 def _merge(defaults, data):
     out = copy.deepcopy(defaults)
     for k in defaults:
-        if k in data and (data[k] is not None or k in ("raw", "pinned")):
+        if k in data and (data[k] is not None or k in ("raw", "pinned", "autoFrom")):
             out[k] = data[k]
     return out
 
@@ -150,9 +171,50 @@ def clean_source(data, sid):
     return s
 
 
+def clean_person(data, pid, groups):
+    p = _merge(PERSON_DEFAULTS, data)
+    p["id"] = pid
+    p["name"] = str(p["name"]).strip()
+    if not p["name"]:
+        raise ValidationError("Введите имя")
+    p["note"] = str(p["note"]).strip()
+    p["enabled"] = bool(p["enabled"])
+    known = {g["id"] for g in groups}
+    p["overrides"] = {gid: bool(v) for gid, v in p["overrides"].items() if gid in known}
+    p["keys"] = {gid: str(v) for gid, v in p["keys"].items() if gid in known}
+    return p
+
+
+def clean_people_server(data):
+    s = _merge(PEOPLE_SERVER_DEFAULTS, data)
+    for key in ("address", "serverName", "target", "privateKey", "publicKey", "shortId"):
+        s[key] = str(s[key]).strip()
+    try:
+        s["port"] = int(s["port"])
+    except (TypeError, ValueError):
+        raise ValidationError("Порт должен быть числом")
+    if not 1 <= s["port"] <= 65535:
+        raise ValidationError("Порт вне диапазона 1–65535")
+    s["enabled"] = bool(s["enabled"])
+    if s["enabled"] and not (s["address"] and s["serverName"]):
+        raise ValidationError("Укажите адрес сервера и домен маскировки")
+    if s["serverName"] and not s["target"]:
+        s["target"] = s["serverName"] + ":443"
+    return s
+
+
+def _profile(data):
+    """Страна узла: из Xray JSON или из названия без номера («Германия 2» → «Германия»)."""
+    return data.get("sourceProfile") or re.sub(r"[\s#№-]*\d+$", "", data["name"]).strip() or data["name"]
+
+
 def _endpoint(node):
     """По этому признаку узнаём тот же сервер после обновления подписки."""
     return node["protocol"], node["address"], node["port"], node["network"]
+
+
+def _auto_from(node):
+    return {"source": node["source"], "profile": node["sourceProfile"]}
 
 
 def clean_group(data, gid, node_ids):
@@ -171,6 +233,10 @@ def clean_group(data, gid, node_ids):
         raise ValidationError("fallback: direct или block")
     if g["routing"] not in ("geo", "all"):
         raise ValidationError("routing: geo или all")
+    if g["people"] not in PEOPLE_ACCESS:
+        raise ValidationError("people: none, all или selected")
+    if g["people"] != "none":
+        g["fallback"] = "block"     # выбранная страна не должна незаметно подменяться прямым выходом
     seen = []
     for nid in g["nodes"]:
         if nid in node_ids and nid not in seen:
@@ -216,7 +282,8 @@ def clean_settings(data):
 class Store:
     def __init__(self, data_dir, initial_settings=None):
         self.path = os.path.join(data_dir, "state.json")
-        self.state = {"nodes": [], "groups": [], "sources": [], "routing": clean_routing({}),
+        self.state = {"nodes": [], "groups": [], "sources": [], "people": [],
+                      "peopleServer": clean_people_server({}), "routing": clean_routing({}),
                       "settings": clean_settings(initial_settings or {})}
         if os.path.exists(self.path):
             with open(self.path, encoding="utf-8") as f:
@@ -279,9 +346,16 @@ class Store:
             sid = raw.get("id") or new_id("s", sids)
             sources.append(clean_source(raw, sid))
             sids.add(sid)
-        self.state = {"nodes": nodes, "groups": groups, "sources": sources,
+        persons, pids = [], set()
+        for raw in data.get("people", []):
+            pid = raw.get("id") or new_id("p", pids)
+            persons.append(clean_person(raw, pid, groups))
+            pids.add(pid)
+        self.state = {"nodes": nodes, "groups": groups, "sources": sources, "people": persons,
+                      "peopleServer": clean_people_server(data.get("peopleServer", {})),
                       "routing": clean_routing(data.get("routing", {})),
                       "settings": clean_settings(data.get("settings", {}))}
+        self.issue_keys()
         if save:
             self.save()
 
@@ -331,10 +405,11 @@ class Store:
         pairs, fresh, absent = self._match_source_nodes(sid, incoming)
         for old, data in pairs:
             self._update_from_source(old, data)
-        added = [self.add_node(data | {"source": sid, "sourceName": data["name"]}) for data in fresh]
-        group = self.group(self.source(sid)["group"])
-        if group:
-            group["nodes"] += [n["id"] for n in added]
+        added = [self.add_node(self._from_source(sid, data)) for data in fresh]
+        for n in added:
+            for g in self.groups:
+                if g["id"] == self.source(sid)["group"] or g["autoFrom"] == _auto_from(n):
+                    g["nodes"].append(n["id"])
         removed = 0
         for n in absent:
             n["missingSince"] = n["missingSince"] or int(now)
@@ -342,6 +417,21 @@ class Store:
                 self.delete_node(n["id"])
                 removed += 1
         return {"added": len(added), "removed": removed}
+
+    @staticmethod
+    def _from_source(sid, data):
+        return data | {"source": sid, "sourceName": data["name"], "sourceProfile": _profile(data)}
+
+    def add_groups_from_source(self, sid):
+        """Группа на каждую страну источника; уже созданные не трогаем."""
+        existing = [g["autoFrom"] for g in self.groups]
+        members = {}
+        for n in self.nodes:
+            if n["source"] == sid and _auto_from(n) not in existing:
+                members.setdefault(n["sourceProfile"], []).append(n)
+        return [self.add_group({"name": profile, "port": self._free_port(), "nodes": [n["id"] for n in nodes],
+                                "strategy": "leastPing", "fallback": "block", "autoFrom": _auto_from(nodes[0])})
+                for profile, nodes in members.items()]
 
     def _match_source_nodes(self, sid, incoming):
         """→ (пары старый–новый, новые узлы, пропавшие узлы)."""
@@ -363,7 +453,7 @@ class Store:
         kept = {k: old[k] for k in USER_NODE_FIELDS}
         if old["name"] == old["sourceName"]:        # пользователь узел не переименовывал
             kept["name"] = data["name"]
-        n = clean_node(data | kept | {"source": old["source"], "sourceName": data["name"]}, old["id"])
+        n = clean_node(self._from_source(old["source"], data) | kept, old["id"])
         self.nodes[self.nodes.index(old)] = n
 
     def reorder(self, key, ids):
@@ -371,7 +461,45 @@ class Store:
         pos = {i: k for k, i in enumerate(ids)}
         items.sort(key=lambda x: pos.get(x["id"], len(ids)))
 
+    # --- люди ------------------------------------------------------------------
+    @property
+    def people(self):
+        return self.state["people"]
+
+    def person(self, pid):
+        return next((p for p in self.people if p["id"] == pid), None)
+
+    def add_person(self, data):
+        p = clean_person(data | {"keys": {}}, new_id("p", {x["id"] for x in self.people}), self.groups)
+        self.people.append(p)
+        return p
+
+    def update_person(self, pid, data):
+        old = self.person(pid)
+        if not old:
+            raise KeyError(pid)
+        p = clean_person(old | data | {"keys": old["keys"]}, pid, self.groups)
+        self.people[self.people.index(old)] = p
+        return p
+
+    def delete_person(self, pid):
+        self.state["people"] = [p for p in self.people if p["id"] != pid]
+
+    def revoke_keys(self, pid):
+        """Старые ссылки человека перестают работать, issue_keys выдаст новые."""
+        self.person(pid)["keys"] = {}
+
+    def issue_keys(self):
+        """Выдать недостающие ключи. Ключ закрытой группы хранится: вернут доступ — ссылка та же."""
+        for p in self.people:
+            for g in people.accessible_groups(self.state, p):
+                p["keys"].setdefault(g["id"], str(uuid.uuid4()))
+
     # --- группы --------------------------------------------------------------
+    def _free_port(self):
+        taken = {g["port"] for g in self.groups}
+        return next(port for port in range(FIRST_GROUP_PORT, 65536) if port not in taken)
+
     def _check_port(self, g):
         for other in self.groups:
             if other["id"] != g["id"] and other["port"] == g["port"]:
@@ -395,3 +523,6 @@ class Store:
 
     def delete_group(self, gid):
         self.state["groups"] = [g for g in self.groups if g["id"] != gid]
+        for p in self.people:
+            p["overrides"].pop(gid, None)
+            p["keys"].pop(gid, None)

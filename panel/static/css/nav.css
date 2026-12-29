@@ -85,6 +85,10 @@
 .tab svg { width: 22px; height: 22px; display: block; }
 .tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab.active { color: var(--accent); }
+/* семь вкладок (режим сервера) на узком экране */
+@media (max-width: 480px) {
+  .tabbar .tab:first-child:nth-last-child(n+7), .tabbar .tab:first-child:nth-last-child(n+7) ~ .tab { padding-inline: 0; font-size: 9px; letter-spacing: -.02em; }
+}
 
 /* ---------- Боковая панель (десктоп/планшет) ---------- */
 .sidebar { display: none; }

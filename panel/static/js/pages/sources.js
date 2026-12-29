@@ -95,6 +95,13 @@ export function openSourceEditor(source, onChange) {
     }
   };
 
+  const splitByCountry = async (ctl) => {
+    try {
+      const { added } = await api('POST', '/api/sources/' + source.id + '/groups');
+      await changed(ctl, added.length ? 'Создано групп: ' + added.length : 'Все страны уже разложены');
+    } catch (e) { alertError(e, 'Не удалось создать группы'); }
+  };
+
   const remove = async (ctl) => {
     const ok = await confirmAction({
       title: 'Удалить подписку?', message: 'Её узлы тоже будут удалены, в том числе из групп.', confirmText: 'Удалить',
@@ -119,6 +126,10 @@ export function openSourceEditor(source, onChange) {
       if (notes.length) body.appendChild(section('Пропущены', notes.map((n) => row({ title: n, wrap: true }))));
       body.appendChild(section('', [
         row({ icon: 'restart', color: 'var(--blue)', title: 'Обновить сейчас', onClick: () => refreshNow(ctl) }),
+        row({
+          icon: 'groups', color: 'var(--indigo)', title: 'Разложить по странам', wrap: true,
+          sub: 'группа на каждую страну; новые серверы попадут в свою сами', onClick: () => splitByCountry(ctl),
+        }),
         row({ icon: 'trash', color: 'var(--red)', title: 'Удалить', destructive: true, onClick: () => remove(ctl) }),
       ]));
     },
