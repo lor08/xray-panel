@@ -1,23 +1,28 @@
 """Публичная часть: подписка человека. Отдельное приложение, чтобы наружу не попал API панели."""
 import base64
 import html
+import json
 import os
 import secrets
 import string
+import time
+from urllib.parse import quote
 
 import segno
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
 from . import people
+from .apps import CATALOG
 
 UPDATE_HOURS = 6
 # Happ: проверка списка через прокси — это TLS-рукопожатие на каждую страну разом, из-за них провайдер режет связь.
 PING_TYPE = "icmp"
+ONLINE_SECONDS = 90
 TITLE_LIMIT = 25    # ограничение Happ
 HEADERS = {
     "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow",
-    "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'",
+    "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'",
 }
 
 with open(os.path.join(os.path.dirname(__file__), "subscription.html"), encoding="utf-8") as f:
@@ -41,16 +46,39 @@ def create_app(panel):
         state = panel.store.state
         person = _find(state, token)
         if not person:
-            return PlainTextResponse("Not found", status_code=404, headers=HEADERS)
+            return _not_found()
         if _is_browser(request):
-            return HTMLResponse(_page(state, person), headers=HEADERS)
+            return HTMLResponse(_page(state, person, panel), headers=HEADERS)
         links = "\n".join(x["link"] for x in people.links(state, person))
         title = base64.b64encode(state["peopleServer"]["title"][:TITLE_LIMIT].encode()).decode()
         return PlainTextResponse(base64.b64encode(links.encode()).decode(), headers=HEADERS | {
             "profile-title": "base64:" + title, "profile-update-interval": str(UPDATE_HOURS),
             "ping-type": PING_TYPE})
 
+    @app.get("/s/{token}/status")
+    async def status(token: str):
+        person = _find(panel.store.state, token)
+        return JSONResponse(_status(panel, person), headers=HEADERS) if person else _not_found()
+
+    @app.get("/s/{token}/app/{app_id}")
+    async def download(token: str, app_id: str):
+        if not _find(panel.store.state, token) or app_id not in CATALOG:
+            return _not_found()
+        path = panel.apps.path(app_id)
+        if not path:
+            return RedirectResponse(panel.apps.release_page(app_id), headers=HEADERS)
+        return FileResponse(path, filename=panel.apps.files[app_id]["name"], headers=HEADERS)
+
     return app
+
+
+def _not_found():
+    return PlainTextResponse("Not found", status_code=404, headers=HEADERS)
+
+
+def _status(panel, person):
+    view = panel.person_view(person)
+    return view | {"online": time.time() - (view["lastSeen"] or 0) < ONLINE_SECONDS}
 
 
 def _find(state, token):
@@ -65,7 +93,11 @@ def _is_browser(request):
     return "text/html" in request.headers.get("accept", "") and "Mozilla" in request.headers.get("user-agent", "")
 
 
-def _page(state, person):
-    link = url(state, person)
-    return PAGE.substitute(title=html.escape(state["peopleServer"]["title"]), name=html.escape(person["name"]),
-                           url=html.escape(link), qr=qr(link))
+def _page(state, person, panel):
+    link, title = url(state, person), state["peopleServer"]["title"]
+    # В JSON внутри <script> не должно быть «<»: иначе имя страны могло бы закрыть тег.
+    status = json.dumps(_status(panel, person), ensure_ascii=False).replace("<", "\\u003c")
+    return PAGE.substitute(
+        title=html.escape(title), name=html.escape(person["name"]), url=html.escape(link), qr=qr(link), status=status,
+        base=html.escape(f"/s/{person['token']}"),
+        v2rayng=html.escape(f"v2rayng://install-sub?url={quote(link, safe='')}#{quote(title)}"))

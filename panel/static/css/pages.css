@@ -97,6 +97,11 @@
 .stat.accent .stat-val { color: var(--accent); }
 .stat.good .stat-val { color: var(--green); }
 .stat.bad .stat-val { color: var(--red); }
+.stat.warn .stat-val { color: var(--orange); }
+.stat .meter { height: 4px; margin-top: 8px; border-radius: 2px; background: var(--fill); overflow: hidden; }
+.stat .meter i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+.stat.warn .meter i { background: var(--orange); }
+.stat.bad .meter i { background: var(--red); }
 
 /* ---------- Скорости ---------- */
 .rate-pair { display: flex; gap: 12px; align-items: center; font-variant-numeric: tabular-nums; }

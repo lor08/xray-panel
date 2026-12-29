@@ -56,6 +56,7 @@ PEOPLE_SERVER_DEFAULTS = {
     "address": "",  # куда подключаются устройства
     "serverName": "", "target": "",  # маскировка REALITY
     "transport": "tcp",
+    "hostApps": True,  # держать копии приложений на сервере
     "subscriptionUrl": "", "title": "VPN",  # адрес и название подписок
     "privateKey": "", "publicKey": "", "shortId": "",
 }
@@ -204,6 +205,7 @@ def clean_people_server(data):
         raise ValidationError("Порт вне диапазона 1–65535")
     if s["transport"] not in PEOPLE_TRANSPORTS:
         raise ValidationError("Неизвестный транспорт")
+    s["hostApps"] = bool(s["hostApps"])
     s["enabled"] = bool(s["enabled"])
     if s["enabled"] and not (s["address"] and s["serverName"]):
         raise ValidationError("Укажите адрес сервера и домен маскировки")

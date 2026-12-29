@@ -6,14 +6,19 @@ import os
 import secrets
 import socket
 import time
+from urllib.parse import urlsplit
 
 import httpx
 
 from . import feed, people, xraygen
+from .apps import Apps
+from .health import Health
+from .host import Host
 from .sources import Sources
 from .store import Store, ValidationError, clean_people_server
 from .xray import Xray
 
+HOST_SAMPLE = 5       # как часто снимать состояние сервера, с
 SAMPLE = 5            # шаг истории трафика, с
 HISTORY = 720         # точек истории (1 час)
 # В этой версии проверено правило firewall, которое закрывает локальные адреса сервера.
@@ -41,9 +46,12 @@ class Panel:
         self.meta = {"test_ports": {}}
         self.running_config = None    # с каким конфигом запущен xray
         # мониторинг
-        self.observatory = {}
+        self.health = Health(self)
+        self.host = Host(data_dir)
+        self._host_ts = 0
         self.node_rates = {}          # tag -> (up/s, down/s)
         self.group_rates = {}
+        self.group_usage = {}         # gid -> (отправлено, получено) за последний замер
         self.total_rate = (0, 0)
         self._prev_stats = None
         self._prev_ts = 0
@@ -69,6 +77,7 @@ class Panel:
         # ТСПУ
         self.tspu = self.load_json("tspu.json", {})
         self.sources = Sources(self)
+        self.apps = Apps(self)
 
     # --- служебное -----------------------------------------------------------
     def load_json(self, name, default):
@@ -107,8 +116,11 @@ class Panel:
         self.event("info", f"Панель запущена, xray {self.xray.version}")
         asyncio.create_task(self._monitor_loop())
         asyncio.create_task(self._tspu_loop())
+        asyncio.create_task(self._host_loop())
         asyncio.create_task(self._persist_loop())
         asyncio.create_task(self.sources.loop())
+        if self.server_mode:
+            asyncio.create_task(self.apps.loop())
 
     def _build(self):
         return xraygen.build(self.store.state, self.server_mode)
@@ -186,9 +198,11 @@ class Panel:
         def mutate():
             self.store.state["peopleServer"] = clean_people_server(current | data | keys)
         await self.apply(mutate)
+        self.host.forget_certificates()
         return self.store.state["peopleServer"]
 
     async def stop(self):
+        self.health.stop()
         await self.xray.stop()
         self._save_traffic()
 
@@ -197,15 +211,10 @@ class Panel:
             await self.xray.restart()
             self.overrides.clear()
             self._prev_stats = None
+            await self._apply_overrides()
         self.event("info", "xray перезапущен вручную")
 
     # --- приоритеты / закрепление ----------------------------------------------
-    def _alive(self, tag):
-        o = self.observatory.get(tag)
-        if o is None:
-            return None
-        return bool(o.get("alive"))
-
     def _decide(self, g):
         """Куда должен идти трафик группы: (override_target|None, active_tag|None)."""
         members = [nid for nid in g["nodes"] if (self.store.node(nid) or {}).get("enabled")]
@@ -215,14 +224,14 @@ class Panel:
             return g["pinned"], g["pinned"]
         if g["strategy"] == "priority":
             for nid in members:
-                if self._alive(nid) is not False:     # жив или ещё не проверен
+                if self.health.alive(nid) is not False:     # жив или ещё не проверен
                     return nid, nid
             return g["fallback"], g["fallback"]
-        alive = [nid for nid in members if self._alive(nid)]
-        if not alive:
-            return None, g["fallback"]
         if g["strategy"] == "leastPing":
-            return None, min(alive, key=lambda t: self.observatory[t].get("delay", 1e9))
+            target = self.health.fastest(members, self.active.get(g["id"])) or g["fallback"]
+            return target, target
+        if not any(self.health.alive(nid) for nid in members):
+            return None, g["fallback"]
         return None, None   # random — конкретный узел не определён
 
     async def _apply_overrides(self):
@@ -272,30 +281,48 @@ class Panel:
         if not self.xray.running:
             return
         obs, stats = await asyncio.to_thread(self.xray.metrics)
-        self.observatory = obs
         now = time.time()
-        for tag, o in obs.items():
-            alive = bool(o.get("alive"))
-            prev = self.prev_alive.get(tag)
-            if prev is not None and prev != alive and self.store.node(tag):
-                if alive:
-                    self.event("info", f"узел «{self.tag_name(tag)}» снова доступен ({o.get('delay')} мс)")
-                else:
-                    reason = (o.get("last_error_reason") or "").split(">")[-1].strip()[:160]
-                    self.event("error", f"узел «{self.tag_name(tag)}» недоступен: {reason}")
-            self.prev_alive[tag] = alive
-            tried = o.get("last_try_time")
-            if tried and tried != self._last_try.get(tag):
-                self._last_try[tag] = tried
-                self.delay_hist[tag].append(o.get("delay") if alive else None)
+        self.health.observe(obs)
         self._account(stats, now)
+        self.health.schedule(self.group_usage, now)
+        self._note_checks()
         await self._apply_overrides()
+
+    def _note_checks(self):
+        """Новые результаты проверок — в события и историю задержек."""
+        for tag, result in self.health.results.items():
+            if result.ts == self._last_try.get(tag):
+                continue
+            self._last_try[tag] = result.ts
+            self.delay_hist[tag].append(result.delay)
+            prev, self.prev_alive[tag] = self.prev_alive.get(tag), result.alive
+            if prev in (None, result.alive) or not self.store.node(tag):
+                continue
+            if result.alive:
+                self.event("info", f"узел «{self.tag_name(tag)}» снова доступен ({result.delay} мс)")
+            else:
+                reason = result.error.split(">")[-1].strip()[:160]
+                self.event("error", f"узел «{self.tag_name(tag)}» недоступен: {reason}")
+
+    async def _host_loop(self):
+        while True:
+            try:
+                server = self.store.state["peopleServer"]
+                port = server["port"] if server["enabled"] and self.server_mode else 0
+                await asyncio.to_thread(self.host.sample, port)
+                if port:
+                    names = {server["serverName"], urlsplit(server["subscriptionUrl"]).hostname}
+                    await self.host.check_certificates(server["target"], sorted(n for n in names if n))
+            except Exception as e:                       # не роняем цикл
+                self.event("warn", f"состояние сервера: {e}")
+            await asyncio.sleep(HOST_SAMPLE)
 
     def _account(self, stats, now):
         cur = {"outbound": {k: (v.get("uplink", 0), v.get("downlink", 0)) for k, v in stats.get("outbound", {}).items()},
                "inbound": {k: (v.get("uplink", 0), v.get("downlink", 0)) for k, v in stats.get("inbound", {}).items()},
                "user": {k: (v.get("uplink", 0), v.get("downlink", 0)) for k, v in stats.get("user", {}).items()}}
         prev, dt = self._prev_stats, now - self._prev_ts
+        self.group_usage = {}
         self._prev_stats, self._prev_ts = cur, now
         if prev is None or dt <= 0:
             return
@@ -325,6 +352,7 @@ class Panel:
             pu, pd = prev["inbound"].get(tag, (0, 0))
             self.group_rates[tag] = (max(0, u - pu) / dt, max(0, d - pd) / dt)
         self._account_people(cur["user"], prev["user"], today, now, dt)
+        self.group_usage = {g["id"]: self.group_rates.get(g["id"], (0, 0)) for g in self.store.groups}
         self.total_rate = (tot_up / dt, tot_down / dt)
         self._acc_total[0] += tot_up
         self._acc_total[1] += tot_down
@@ -436,14 +464,14 @@ class Panel:
                 state = "down" if g["fallback"] == "block" else "degraded"
             elif g["strategy"] == "priority" and members and active != members[0] and not g["pinned"]:
                 state = "degraded"
-            elif g["strategy"] == "random" and not any(self._alive(n) for n in members):
+            elif g["strategy"] == "random" and not any(self.health.alive(n) for n in members):
                 state = "degraded" if g["fallback"] == "direct" else "down"
             else:
                 state = "ok"
             if active:
                 active_name = self.tag_name(active)
             elif g["strategy"] == "random":
-                active_name = f"случайный из {sum(1 for n in members if self._alive(n))} живых"
+                active_name = f"случайный из {sum(1 for n in members if self.health.alive(n))} живых"
             else:
                 active_name = "—"
             ru, rd = self.group_rates.get(g["id"], (0, 0))
@@ -452,14 +480,14 @@ class Panel:
                              "upRate": round(ru), "downRate": round(rd)})
         nodes = {}
         for n in self.store.nodes:
-            o = self.observatory.get(n["id"])
+            check = self.health.results.get(n["id"])
             ru, rd = self.node_rates.get(n["id"], (0, 0))
             t = self.totals.get(n["id"], {"up": 0, "down": 0})
             nodes[n["id"]] = {
-                "alive": (bool(o.get("alive")) if o else None) if n["enabled"] else False,
-                "delay": (o or {}).get("delay") if (o or {}).get("alive") else None,
-                "lastError": "" if not o or o.get("alive") else _short_reason(o.get("last_error_reason", "")),
-                "lastSeen": (o or {}).get("last_seen_time"), "lastTry": (o or {}).get("last_try_time"),
+                "alive": self.health.alive(n["id"]) if n["enabled"] else False,
+                "delay": self.health.delay(n["id"]),
+                "lastError": _short_reason(check.error) if check and not check.alive else "",
+                "lastSeen": self.health.last_seen.get(n["id"]), "lastTry": int(check.ts) if check else None,
                 "upRate": round(ru), "downRate": round(rd), "up": t["up"], "down": t["down"],
                 "tspu": self.tspu.get(n["address"]) if not n.get("raw") else None,
                 "delayHist": list(self.delay_hist.get(n["id"], ())),
@@ -472,8 +500,15 @@ class Panel:
                         "up": sum(t["up"] for t in self.totals.values()),
                         "down": sum(t["down"] for t in self.totals.values())},
             "groups": groups, "nodes": nodes, "sources": self.sources.status,
-            "people": self._people_status(), "events": list(self.events)[:20],
+            "people": self._people_status(), "host": self.host.snapshot, "events": list(self.events)[:20],
         }
+
+    def person_view(self, person):
+        """То, что человек видит на своей странице подписки."""
+        status = self._people_status()[person["id"]]
+        return {"lastSeen": status["lastSeen"], "used": status["up"] + status["down"],
+                "countries": [{"name": g["name"], "ok": bool(g["direct"] or self.store.node(self.active.get(g["id"])))}
+                              for g in people.accessible_groups(self.store.state, person)]}
 
     def traffic(self):
         days = [{"date": d, "nodes": self.days[d]} for d in sorted(self.days, reverse=True)[:31]]
@@ -638,9 +673,9 @@ class Panel:
             verdict = _diagnose(joined, n)
         if res["ok"]:
             verdict = f"Узел работает: выход через {res['exitIp']} ({res['exitCountry']}), задержка {res['latency']} мс."
-        o = self.observatory.get(nid)
-        if o and not o.get("alive") and o.get("last_error_reason"):
-            logs.append("observatory: " + o["last_error_reason"])
+        check = self.health.results.get(nid)
+        if check and not check.alive:
+            logs.append("последняя проверка: " + check.error)
         return res | {"verdict": verdict, "steps": steps, "logs": logs[-30:], "duration": _ms(t_start)}
 
 

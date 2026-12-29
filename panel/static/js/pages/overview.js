@@ -38,6 +38,60 @@ function statsRow(status) {
       nodes.length && alive === 0 ? 'bad' : ''));
 }
 
+/* ---------------- Сервер ---------------- */
+
+const DAY = 86400;
+const level = (percent, warn, bad) => (percent >= bad ? 'bad' : percent >= warn ? 'warn' : '');
+
+function meter(label, iconName, value, sub, percent, cls) {
+  const tile = stat(label, iconName, value, sub, cls);
+  if (percent !== null) {
+    tile.appendChild(h('div.meter', h('i', { style: 'width:' + Math.min(100, Math.max(0, percent)) + '%' })));
+  }
+  return tile;
+}
+
+function certificateTile(certificates) {
+  const broken = certificates.filter((c) => c.error)[0];
+  if (broken) return meter('Сертификат', 'shield', 'Ошибка', broken.name + ': ' + broken.error, null, 'bad');
+  const first = certificates.slice().sort((a, b) => a.expires - b.expires)[0];
+  const days = Math.floor((first.expires - Date.now() / 1000) / DAY);
+  return meter('Сертификат', 'shield', days + ' дн.', first.name, null, days < 7 ? 'bad' : days < 20 ? 'warn' : '');
+}
+
+function serverSection(host) {
+  const share = (used, total) => (total ? 100 * used / total : 0);
+  const mem = share(host.memUsed, host.memTotal);
+  const swap = share(host.swapUsed, host.swapTotal);
+  const disk = share(host.diskUsed, host.diskTotal);
+  const loadPerCore = 100 * host.load[1] / host.cores;
+
+  const tiles = [
+    meter('Процессор', 'bolt', Math.round(host.cpu) + '%',
+      host.steal >= 1 ? 'из них забрал хостинг: ' + Math.round(host.steal) + '%' : 'ядер: ' + host.cores,
+      host.cpu, level(host.cpu, 80, 95)),
+    meter('Нагрузка (LA)', 'traffic', host.load[0].toFixed(2), '5 мин ' + host.load[1].toFixed(2) + ' · 15 мин ' + host.load[2].toFixed(2), loadPerCore, level(loadPerCore, 100, 200)),
+    meter('Память', 'layers', Math.round(mem) + '%', fmtBytes(host.memUsed) + ' из ' + fmtBytes(host.memTotal), mem, level(mem, 80, 92)),
+    meter('Подкачка', 'route', host.swapTotal ? Math.round(swap) + '%' : 'нет',
+      host.swapTotal ? fmtBytes(host.swapUsed) + ' из ' + fmtBytes(host.swapTotal) : 'не настроена', swap, level(swap, 60, 85)),
+    meter('Диск', 'inbox', Math.round(disk) + '%', 'свободно ' + fmtBytes(host.diskTotal - host.diskUsed),
+      disk, level(disk, 80, 92)),
+    meter('Сеть', 'globe', fmtRate(host.rxRate + host.txRate), '↓ ' + fmtRate(host.rxRate) + '  ↑ ' + fmtRate(host.txRate), null),
+    meter('Сервер включён', 'clock', fmtDuration(host.uptime), host.system, null),
+  ];
+  if (host.entry) {
+    tiles.push(meter('Соединения', 'users', host.entry.total,
+      'людей: адресов ' + host.entry.clients + ', макс. ' + host.entry.max, null, level(host.entry.max, 30, 100)));
+  }
+  if (host.certificates.length) tiles.push(certificateTile(host.certificates));
+  if (host.rebootRequired) {
+    tiles.push(meter('Обновления', 'restart', 'Перезагрузите', 'сервер ждёт этого', null, 'warn'));
+  }
+  const sec = sectionBox('Сервер');
+  sec.appendChild(h('div.dash-grid', tiles));
+  return sec;
+}
+
 /* ---------------- Цепочка группы ---------------- */
 
 function chainItem(text, opts) {
@@ -138,6 +192,7 @@ export function createPage() {
   page.content.appendChild(body);
 
   const statsBox = h('div');
+  const hostBox = h('div');
   const errBox = h('div');
   const chartSec = h('div.section');
   const groupsBox = h('div');
@@ -145,6 +200,7 @@ export function createPage() {
   const eventsBox = h('div');
   body.appendChild(statsBox);
   body.appendChild(errBox);
+  body.appendChild(hostBox);
   body.appendChild(chartSec);
   body.appendChild(groupsBox);
   body.appendChild(nodesBox);
@@ -248,6 +304,8 @@ export function createPage() {
     if (!status) return;
     clear(statsBox);
     statsBox.appendChild(statsRow(status));
+    clear(hostBox);
+    if (status.host) hostBox.appendChild(serverSection(status.host));
 
     clear(errBox);
     const err = status.xray && status.xray.lastError;

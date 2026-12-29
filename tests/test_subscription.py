@@ -1,11 +1,15 @@
 import base64
+import hashlib
+import re
 import tempfile
+import time
 import types
 import unittest
 
 import httpx
 
 from panel import links, subscription
+from panel.apps import Apps
 from panel.store import Store, clean_people_server
 
 BROWSER = {"User-Agent": "Mozilla/5.0", "Accept": "text/html,*/*"}
@@ -25,7 +29,13 @@ class Subscription(unittest.IsolatedAsyncioTestCase):
         self.direct = self.store.add_group({"name": "БС", "port": 2, "people": "selected", "direct": True, "nodes": nodes})
         self.mom = self.store.add_person({"name": "<b>Мама"})
         self.store.issue_keys()
-        app = subscription.create_app(types.SimpleNamespace(store=self.store))
+        self.view = {"lastSeen": None, "used": 0, "countries": [{"name": "</script><b>", "ok": True}]}
+        self.panel = types.SimpleNamespace(store=self.store, data_dir=tmp.name, events=[],
+                                           load_json=lambda name, default: default, save_json=lambda name, data: None,
+                                           person_view=lambda person: self.view)
+        self.panel.event = lambda level, text: self.panel.events.append(text)
+        self.panel.apps = Apps(self.panel)
+        app = subscription.create_app(self.panel)
         self.http = httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test")
         self.addAsyncCleanup(self.http.aclose)
 
@@ -45,6 +55,9 @@ class Subscription(unittest.IsolatedAsyncioTestCase):
         page = (await self.http.get("/s/" + self.mom["token"], headers=BROWSER)).text
         self.assertIn("happ://add/https://sub.example.com/s/" + self.mom["token"], page)
         self.assertIn("&lt;b&gt;Мама", page)
+        self.assertNotIn("</script><b>", page)
+        self.assertIn("v2rayng://install-sub?url=https%3A%2F%2Fsub.example.com%2Fs%2F", page)
+        self.assertIsNone(re.search(r"\$[a-z]", page))
 
     async def test_unknown_disabled_and_reissued_look_the_same(self):
         old = self.mom["token"]
@@ -66,6 +79,42 @@ class Subscription(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.names(self.mom), ["Финляндия"])
         self.assertEqual(await self.names(dad), ["Финляндия", "БС 1", "БС 2"])
         self.assertNotIn(self.direct["id"], dad["keys"])
+
+    async def test_status_shows_live_connection(self):
+        path = f"/s/{self.mom['token']}/status"
+        self.assertFalse((await self.http.get(path)).json()["online"])
+        self.view["lastSeen"] = int(time.time())
+        self.assertTrue((await self.http.get(path)).json()["online"])
+        self.assertEqual((await self.http.get("/s/x/status")).status_code, 404)
+
+    def github(self, digest):
+        """Поддельный GitHub: в каждом выпуске все нужные файлы."""
+        names = ("Happ.apk", "setup-Happ.x64.exe", "Happ.macOS.universal.dmg", "v2rayNG_2.3.15_universal.apk",
+                 "v2rayN-windows-64.zip", "Happ_beta.apk")
+
+        def answer(request):
+            if request.url.host == "api.github.com":
+                return httpx.Response(200, json={"tag_name": "1.0", "assets": [
+                    {"name": n, "size": 3, "digest": digest, "browser_download_url": "https://files.example/" + n} for n in names]})
+            return httpx.Response(200, content=b"app")
+        return httpx.AsyncClient(transport=httpx.MockTransport(answer))
+
+    async def test_app_is_served_from_copy(self):
+        path = f"/s/{self.mom['token']}/app/happ-android"
+        missing = await self.http.get(path)
+        self.assertEqual(missing.headers["location"], "https://github.com/Happ-proxy/happ-android/releases/latest")
+        async with self.github("sha256:" + hashlib.sha256(b"app").hexdigest()) as client:
+            await self.panel.apps._update(client, "happ-android")
+        copy = await self.http.get(path)
+        self.assertEqual((copy.content, "Happ.apk" in copy.headers["content-disposition"]), (b"app", True))
+        for wrong in ("/s/x/app/happ-android", f"/s/{self.mom['token']}/app/..%2Fstate.json"):
+            self.assertEqual((await self.http.get(wrong)).status_code, 404)
+
+    async def test_damaged_app_is_rejected(self):
+        async with self.github("sha256:" + "0" * 64) as client:
+            with self.assertRaises(ValueError):
+                await self.panel.apps._update(client, "happ-android")
+        self.assertIsNone(self.panel.apps.path("happ-android"))
 
     async def test_token_cannot_be_set_through_api(self):
         token = self.mom["token"]

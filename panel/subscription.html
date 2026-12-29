@@ -6,50 +6,239 @@
 <meta name="robots" content="noindex">
 <title>$title</title>
 <style>
-  :root { --bg: #f5f6f8; --card: #fff; --text: #16181d; --muted: #5d6470; --accent: #2563eb; --line: #dfe2e8; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #111318; --card: #1b1e25; --text: #eceef2; --muted: #a0a7b4; --accent: #6d9bff; --line: #2e333d; } }
+  :root { --bg: #f3f5f7; --card: #fff; --soft: #eef2f4; --text: #14191f; --muted: #58626e; --accent: #0b7285; --on-accent: #fff; --line: #dbe1e6; --ok: #1f7a43; --warn-bg: #fff4dc; --warn: #7a4b00; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #11161c; --card: #1a2129; --soft: #222b35; --text: #edf1f4; --muted: #a3afba; --accent: #5cc8dc; --on-accent: #08222a; --line: #2f3a45; --ok: #6fd596; --warn-bg: #3a2d12; --warn: #ffd88a; } }
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--text); font: 17px/1.5 system-ui, sans-serif; }
-  main { max-width: 440px; margin: 0 auto; }
-  h1 { font-size: 26px; line-height: 1.2; margin: 0 0 8px; }
-  h2 { font-size: 18px; margin: 0 0 6px; }
-  p { margin: 0 0 12px; color: var(--muted); }
-  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-top: 16px; }
-  .btn { display: block; width: 100%; padding: 14px; border: 1px solid var(--accent); border-radius: 10px; background: none; color: var(--accent); font: inherit; font-weight: 600; text-align: center; text-decoration: none; cursor: pointer; }
-  .btn.main { background: var(--accent); color: var(--bg); }
-  img { display: block; width: 220px; max-width: 100%; margin: 4px auto 0; border-radius: 8px; }
+  body { margin: 0; padding: 20px 16px 48px; background: var(--bg); color: var(--text); font: 18px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 28px; line-height: 1.2; margin: 0 0 4px; }
+  h2 { font-size: 23px; line-height: 1.25; margin: 0 0 12px; }
+  h3 { font-size: 20px; line-height: 1.3; margin: 0 0 6px; }
+  p, ul, ol { margin: 0 0 12px; } ul, ol { padding-left: 1.25em; } li + li { margin-top: 6px; }
+  p:last-child, ul:last-child, ol:last-child { margin-bottom: 0; }
+  a { color: var(--accent); }
+  .muted { color: var(--muted); font-size: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px; margin-top: 16px; }
+  .state { display: flex; gap: 12px; align-items: center; }
+  .dot { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--line); }
+  .on .dot { background: var(--ok); } .on strong { color: var(--ok); }
+  .pick { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px; }
+  .pick button { min-height: 52px; padding: 8px 10px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+  .pick button small { display: block; font-weight: 400; font-size: 14px; color: var(--muted); }
+  .pick button[aria-pressed=true] { border-color: var(--accent); background: var(--soft); }
+  .apps { margin-top: 14px; }
+  .step { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 14px; padding: 20px 0; border-top: 1px solid var(--line); }
+  .step:last-child { padding-bottom: 0; }
+  .num { width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-weight: 700; display: grid; place-items: center; }
+  .btn { display: block; width: 100%; min-height: 54px; padding: 13px 16px; margin: 12px 0; border: 2px solid var(--accent); border-radius: 12px; background: none; color: var(--accent); font: inherit; font-weight: 600; text-align: center; text-decoration: none; cursor: pointer; }
+  .btn.main { background: var(--accent); color: var(--on-accent); }
+  .btn:focus-visible, .pick button:focus-visible, summary:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+  .key { white-space: nowrap; padding: 1px 7px; border-radius: 6px; background: var(--soft); border: 1px solid var(--line); font-weight: 600; font-size: .94em; }
+  .key.wrap { white-space: normal; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .note { background: var(--warn-bg); color: var(--warn); border-radius: 12px; padding: 12px 14px; margin: 12px 0; font-size: 17px; }
+  details { border-top: 1px solid var(--line); padding: 14px 0; } details:last-child { padding-bottom: 0; }
+  summary { cursor: pointer; font-weight: 600; } details[open] summary { margin-bottom: 8px; }
+  .step details { border: 0; padding: 4px 0; } .step summary { color: var(--accent); font-weight: 500; }
+  .countries { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 16px; }
+  .countries li { margin: 0; overflow-wrap: anywhere; } .countries .bad { color: var(--muted); }
+  .qr { display: block; width: 220px; max-width: 100%; margin: 8px auto 0; border-radius: 10px; }
+  .js [data-os], .js [data-app] { display: none; } .js .show { display: block; } .js .step.show { display: grid; }
 </style>
 </head>
 <body>
 <main>
   <h1>Здравствуйте, $name!</h1>
-  <p>Это ваша личная ссылка. Не передавайте её другим: по ней подключаются от вашего имени.</p>
-  <section>
-    <h2>Приложение Happ</h2>
-    <p>Установите Happ, затем вернитесь сюда и нажмите кнопку.</p>
-    <a class="btn main" href="happ://add/$url">Добавить в Happ</a>
+  <p class="muted">Здесь всё, чтобы включить VPN. Делайте шаги по порядку, это займёт несколько минут.</p>
+
+  <div class="card state" id="state" role="status"><span class="dot"></span><div><strong>Вы ещё не подключались</strong><div class="muted">Когда всё получится, здесь станет зелёным.</div></div></div>
+
+  <section class="card">
+    <h2>Какое у вас устройство?</h2>
+    <div class="pick" id="devices">
+      <button data-pick="android">Android<small>Samsung, Xiaomi…</small></button>
+      <button data-pick="ios">iPhone, iPad</button>
+      <button data-pick="windows">Windows</button>
+      <button data-pick="mac">Mac</button>
+      <button data-pick="linux">Linux</button>
+    </div>
+    <div class="apps" data-os="android windows"><p class="muted">Приложение (если не знаете, оставьте первое):</p>
+      <div class="pick" id="apps"><button data-app-pick="happ">Happ<small>самое простое</small></button>
+        <button data-app-pick="v2ray" id="second">v2rayNG<small>если Happ не подошёл</small></button></div></div>
   </section>
-  <section>
-    <h2>Другое приложение</h2>
-    <p>v2rayN, v2rayNG и похожие: скопируйте ссылку и добавьте её как подписку.</p>
-    <button class="btn" id="copy" data-url="$url">Скопировать ссылку</button>
+
+  <section class="card">
+    <h2>Что делать</h2>
+
+    <!-- Android, Happ -->
+    <div class="step" data-os="android" data-app="happ"><div class="num">1</div><div><h3>Скачайте и установите Happ</h3>
+      <a class="btn main" href="$base/app/happ-android">Скачать Happ</a>
+      <ol><li>Дождитесь конца загрузки и откройте скачанный файл.</li>
+        <li>Телефон может спросить разрешение на установку. Нажмите <span class="key">Настройки</span>, включите переключатель и вернитесь назад.</li>
+        <li>Нажмите <span class="key">Установить</span>.</li></ol>
+      <details><summary>Не могу найти скачанный файл</summary><p>Потяните шторку сверху вниз: там будет уведомление о загрузке. Или откройте приложение «Файлы» или «Мои файлы», папка «Загрузки», файл Happ.apk.</p></details></div></div>
+    <!-- Android, v2rayNG -->
+    <div class="step" data-os="android" data-app="v2ray"><div class="num">1</div><div><h3>Скачайте и установите v2rayNG</h3>
+      <a class="btn main" href="$base/app/v2rayng">Скачать v2rayNG</a>
+      <ol><li>Дождитесь конца загрузки и откройте скачанный файл.</li>
+        <li>Если телефон спросит разрешение на установку, нажмите <span class="key">Настройки</span>, включите переключатель и вернитесь назад.</li>
+        <li>Нажмите <span class="key">Установить</span>.</li></ol></div></div>
+    <div class="step" data-os="android" data-app="v2ray"><div class="num">2</div><div><h3>Добавьте VPN в приложение</h3>
+      <p>Вернитесь на эту страницу и нажмите:</p>
+      <a class="btn main" href="$v2rayng">Добавить в v2rayNG</a>
+      <p>Приложение откроется, в нём появится список стран.</p>
+      <details><summary>Ничего не произошло</summary><ol><li>Скопируйте ссылку: <button class="btn copy">Скопировать ссылку</button></li>
+        <li>Откройте v2rayNG, нажмите <span class="key">+</span> и выберите <span class="key wrap">Импорт из буфера обмена</span>.</li>
+        <li>Если список пуст, откройте меню из трёх точек и нажмите <span class="key">Обновить подписку</span>.</li></ol></details></div></div>
+    <div class="step" data-os="android" data-app="v2ray"><div class="num">3</div><div><h3>Включите</h3>
+      <ol><li>Нажмите на строку <span class="key">Авто</span>, чтобы она выделилась.</li><li>Нажмите круглую кнопку внизу экрана.</li>
+        <li>В первый раз телефон спросит про VPN. Нажмите <span class="key">ОК</span>.</li></ol></div></div>
+
+    <!-- iPhone -->
+    <div class="step" data-os="ios"><div class="num">1</div><div><h3>Установите Happ</h3>
+      <p>В российском App Store этого приложения сейчас нет. Если у вашего аккаунта Apple другая страна, просто установите его:</p>
+      <a class="btn main" href="https://apps.apple.com/us/app/happ-proxy-utility/id6504287215">Открыть Happ в App Store</a>
+      <p>Если написано, что приложение недоступно в вашей стране, поменяйте страну аккаунта, например на Казахстан:</p>
+      <ol><li>Откройте <span class="key">Настройки</span> и нажмите на своё имя вверху.</li>
+        <li>Нажмите <span class="key wrap">Контент и покупки</span>, затем <span class="key">Просмотреть</span>.</li>
+        <li>Нажмите <span class="key">Страна/регион</span>, затем <span class="key wrap">Изменить страну или регион</span>.</li>
+        <li>Выберите страну и заполните адрес. Если есть вариант оплаты <span class="key">Нет</span>, выберите его.</li>
+        <li>Вернитесь сюда и нажмите кнопку «Открыть Happ» ещё раз.</li></ol>
+      <div class="note"><strong>До смены страны проверьте подписки.</strong> Пока действует платная подписка Apple (например, iCloud+) или есть деньги на счёте, сменить страну не получится. <a href="https://support.apple.com/ru-ru/118283">Инструкция Apple</a></div>
+      <div class="note"><strong>Осторожно, подделки.</strong> В поиске App Store много похожих названий. Нужное приложение называется <strong>Happ&nbsp;- Proxy Utility</strong>, разработчик <strong>Flyfrog LLC</strong>.</div></div></div>
+
+    <!-- Windows, Happ -->
+    <div class="step" data-os="windows" data-app="happ"><div class="num">1</div><div><h3>Скачайте и установите Happ</h3>
+      <a class="btn main" href="$base/app/happ-windows">Скачать Happ</a>
+      <ol><li>Откройте скачанный файл setup-Happ.</li>
+        <li>Если появится синее окно «Система Windows защитила ваш компьютер», нажмите <span class="key">Подробнее</span>, затем <span class="key wrap">Выполнить в любом случае</span>.</li>
+        <li>Соглашайтесь с установкой до конца.</li></ol></div></div>
+    <!-- Windows, v2rayN -->
+    <div class="step" data-os="windows" data-app="v2ray"><div class="num">1</div><div><h3>Скачайте и распакуйте v2rayN</h3>
+      <a class="btn main" href="$base/app/v2rayn">Скачать v2rayN</a>
+      <ol><li>Нажмите на скачанный файл правой кнопкой мыши и выберите <span class="key">Извлечь все</span>.</li>
+        <li>Откройте получившуюся папку и запустите <span class="key">v2rayN</span> (v2rayN.exe).</li>
+        <li>Если появится синее окно, нажмите <span class="key">Подробнее</span>, затем <span class="key wrap">Выполнить в любом случае</span>.</li></ol></div></div>
+    <div class="step" data-os="windows" data-app="v2ray"><div class="num">2</div><div><h3>Добавьте VPN в приложение</h3>
+      <ol><li>Скопируйте ссылку: <button class="btn main copy">Скопировать ссылку</button></li>
+        <li>Щёлкните по окну v2rayN и нажмите на клавиатуре <span class="key">Ctrl</span> + <span class="key">V</span>.</li>
+        <li>Вверху откройте <span class="key">Группа подписки</span> и нажмите <span class="key wrap">Обновить все подписки без прокси</span>. Появится список стран.</li></ol></div></div>
+    <div class="step" data-os="windows" data-app="v2ray"><div class="num">3</div><div><h3>Включите</h3>
+      <ol><li>Нажмите на строку <span class="key">Авто</span> правой кнопкой мыши и выберите <span class="key">Сделать активным</span>.</li>
+        <li>Внизу окна найдите <span class="key">Системный прокси</span> и выберите <span class="key wrap">Установить системный прокси</span>.</li>
+        <li>Чтобы выключить VPN, выберите там же <span class="key wrap">Очистить системный прокси</span>.</li></ol></div></div>
+
+    <!-- Mac, Linux -->
+    <div class="step" data-os="mac"><div class="num">1</div><div><h3>Скачайте и установите Happ</h3>
+      <a class="btn main" href="$base/app/happ-mac">Скачать Happ</a>
+      <ol><li>Откройте скачанный файл и перетащите значок Happ в папку «Программы».</li><li>Запустите Happ из папки «Программы».</li></ol>
+      <details><summary>Mac не разрешает открыть приложение</summary><p>Откройте <span class="key">Системные настройки</span>, раздел <span class="key wrap">Конфиденциальность и безопасность</span>, пролистайте вниз и нажмите <span class="key wrap">Всё равно открыть</span>.</p></details></div></div>
+    <div class="step" data-os="linux"><div class="num">1</div><div><h3>Установите Happ</h3>
+      <a class="btn main" href="https://github.com/Happ-proxy/happ-desktop/releases/latest">Открыть загрузки Happ</a>
+      <p>Для Ubuntu, Debian и Mint скачайте Happ.linux.x64.deb, для Fedora — файл .rpm. Подойдёт и v2rayN: скопируйте ссылку ниже и вставьте её в окно программы.</p></div></div>
+
+    <!-- Happ: общие шаги -->
+    <div class="step" data-os="android ios windows mac linux" data-app="happ"><div class="num">2</div><div><h3>Добавьте VPN в Happ</h3>
+      <p>Вернитесь на эту страницу и нажмите:</p>
+      <a class="btn main" href="happ://add/$url">Добавить в Happ</a>
+      <p>Если браузер спросит, открыть ли приложение, согласитесь. В Happ появится список стран.</p>
+      <details><summary>Ничего не произошло</summary><ol><li>Скопируйте ссылку: <button class="btn copy">Скопировать ссылку</button></li>
+        <li>Откройте Happ и добавьте подписку из буфера обмена (кнопка со значком «+» или «вставить»).</li></ol></details></div></div>
+    <div class="step" data-os="android ios windows mac linux" data-app="happ"><div class="num">3</div><div><h3>Включите</h3>
+      <ol><li>Выберите в списке <span class="key">Авто</span>.</li><li>Нажмите большую круглую кнопку в центре.</li>
+        <li data-os="android">В первый раз телефон спросит про VPN. Нажмите <span class="key">ОК</span>.</li>
+        <li data-os="ios">В первый раз iPhone спросит про VPN. Нажмите <span class="key">Разрешить</span> и введите код-пароль телефона.</li></ol></div></div>
+
+    <div class="step"><div class="num">4</div><div><h3>Проверьте</h3>
+      <p>Откройте сайт, который раньше не открывался. Потом вернитесь сюда: вверху страницы появится зелёная отметка.</p></div></div>
   </section>
-  <section>
-    <h2>На другом устройстве</h2>
-    <p>Отсканируйте код в приложении.</p>
-    <img src="$qr" alt="QR-код со ссылкой">
+
+  <section class="card">
+    <h2>Не работает?</h2>
+    <details><summary>Раньше работало, а теперь нет</summary><ol><li>Выключите VPN и подождите пять минут.</li><li>Обновите подписку в приложении: кнопка с круглой стрелкой рядом с названием «$title».</li><li>Включите снова и выберите <span class="key">Авто</span>.</li></ol></details>
+    <details><summary>Подключено, но сайты не открываются</summary><p>Выберите другую страну из списка. Если не помогло, попробуйте другой интернет: вместо Wi-Fi мобильный или наоборот.</p></details>
+    <details><summary>Не запускайте проверку всех серверов сразу</summary><p>Кнопки «пинг» или «тест» для всего списка открывают много соединений одновременно. Провайдер может из-за этого на несколько минут закрыть доступ. Просто выбирайте «Авто».</p></details>
+    <details><summary>Банк или Госуслуги ругаются на VPN</summary><p>Российские сайты и так открываются с российским адресом, но приложение может заметить сам VPN. Выключите его на время.</p></details>
+    <details><summary>Ничего не помогло</summary><p>Напишите тому, кто дал вам эту ссылку: какое устройство, какой интернет (Wi-Fi или мобильный) и что написано на экране. Лучше приложить снимок экрана.</p></details>
+  </section>
+
+  <section class="card">
+    <h2>Ваши страны</h2>
+    <ul class="countries" id="countries"></ul>
+    <p class="muted" id="used"></p>
+  </section>
+
+  <section class="card">
+    <h2>Настроить другое устройство</h2>
+    <p>Наведите на код камеру другого телефона, и там откроется эта же страница.</p>
+    <img class="qr" src="$qr" alt="QR-код этой страницы">
+    <button class="btn copy">Скопировать ссылку</button>
+    <p class="muted">Ссылка личная. Не публикуйте её: по ней подключаются от вашего имени.</p>
   </section>
 </main>
 <script>
-  const button = document.getElementById('copy');
-  button.addEventListener('click', async () => {
+  const LINK = '$url', BASE = '$base';
+  const all = (s) => [...document.querySelectorAll(s)];
+  const has = (el, key, value) => !el.dataset[key] || el.dataset[key].split(' ').includes(value);
+  document.documentElement.className = 'js';
+
+  /* Устройство и приложение */
+  const ua = navigator.userAgent;
+  const touchMac = /Mac/.test(ua) && navigator.maxTouchPoints > 1;      // iPad выдаёт себя за Mac
+  let os = /Android/.test(ua) ? 'android' : /iPhone|iPad/.test(ua) || touchMac ? 'ios'
+    : /Windows/.test(ua) ? 'windows' : /Mac/.test(ua) ? 'mac' : 'linux';
+  let app = 'happ';
+  function show() {
+    if (os !== 'android' && os !== 'windows') app = 'happ';
+    all('[data-os], [data-app]').forEach((el) => el.classList.toggle('show', has(el, 'os', os) && has(el, 'app', app)));
+    all('li[data-os]').forEach((el) => { el.style.display = has(el, 'os', os) ? 'list-item' : 'none'; });
+    all('[data-pick]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.pick === os));
+    all('[data-app-pick]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.appPick === app));
+    document.getElementById('second').firstChild.textContent = os === 'windows' ? 'v2rayN' : 'v2rayNG';
+  }
+  all('[data-pick]').forEach((b) => b.addEventListener('click', () => { os = b.dataset.pick; show(); }));
+  all('[data-app-pick]').forEach((b) => b.addEventListener('click', () => { app = b.dataset.appPick; show(); }));
+  show();
+
+  /* Копирование */
+  all('.copy').forEach((b) => b.addEventListener('click', async () => {
     try {
-      await navigator.clipboard.writeText(button.dataset.url);
-      button.textContent = 'Скопировано';
-    } catch (e) {
-      window.prompt('Скопируйте ссылку:', button.dataset.url);
-    }
-  });
+      await navigator.clipboard.writeText(LINK);
+      b.textContent = 'Скопировано';
+      setTimeout(() => { b.textContent = 'Скопировать ссылку'; }, 2500);
+    } catch (e) { window.prompt('Скопируйте ссылку:', LINK); }
+  }));
+
+  /* Подключение видно на сервере */
+  function size(bytes) {
+    const units = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'];
+    let i = 0;
+    while (bytes >= 1000 && i < units.length - 1) { bytes /= 1000; i += 1; }
+    return (bytes >= 100 || i < 2 ? Math.round(bytes) : bytes.toFixed(1)).toString().replace('.', ',') + ' ' + units[i];
+  }
+  function render(s) {
+    const box = document.getElementById('state');
+    box.classList.toggle('on', s.online);
+    const [head, text] = s.online ? ['VPN работает', 'Сервер видит ваше подключение.']
+      : s.lastSeen ? ['Сейчас VPN выключен', 'Последний раз: ' + new Date(s.lastSeen * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })]
+        : ['Вы ещё не подключались', 'Когда всё получится, здесь станет зелёным.'];
+    box.querySelector('strong').textContent = head;
+    box.querySelector('.muted').textContent = text;
+    document.getElementById('countries').replaceChildren(...s.countries.map((c) => {
+      const li = document.createElement('li');
+      li.textContent = c.name + (c.ok ? '' : ' — сейчас не работает');
+      if (!c.ok) li.className = 'bad';
+      return li;
+    }));
+    document.getElementById('used').textContent = 'Трафик за месяц: ' + size(s.used);
+  }
+  render($status);
+  setInterval(async () => {
+    if (document.hidden) return;
+    try {
+      const response = await fetch(BASE + '/status', { cache: 'no-store' });
+      if (response.ok) render(await response.json());
+    } catch (e) { /* нет связи — оставляем прежнее состояние */ }
+  }, 5000);
 </script>
 </body>
 </html>

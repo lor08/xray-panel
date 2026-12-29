@@ -53,6 +53,7 @@ function openServerEditor(onChange) {
   const subR = inputRow('Адрес подписок', s.subscriptionUrl, { placeholder: 'https://sub.example.com', mono: true });
   const titleR = inputRow('Название', s.title, { placeholder: 'VPN' });
   const targetR = inputRow('Сайт-маска', s.target, { placeholder: 'домен маскировки:443', mono: true });
+  const appsR = switchRow('Хранить приложения на сервере', s.hostApps !== false, null);
   let transport = s.transport || 'tcp';
   const transportR = selectRow('Транспорт', transport, TRANSPORTS, (value) => { transport = value; });
   openSheet({
@@ -61,8 +62,8 @@ function openServerEditor(onChange) {
     build(body) {
       body.appendChild(section('', [enabledR, addressR, portR, transportR],
         'XHTTP открывает меньше соединений и реже попадает под ограничения, но его поддерживают не все приложения. После смены адреса, порта или транспорта людям нужно обновить подписку.'));
-      body.appendChild(section('Подписки', [subR, titleR],
-        'Название увидят люди в своём приложении.'));
+      body.appendChild(section('Подписки', [subR, titleR, appsR],
+        'Название увидят люди в своём приложении. Приложения (около 600 МБ) люди скачают со страницы подписки, даже если GitHub у них не открывается; панель сама обновляет их и сверяет контрольные суммы.'));
       body.appendChild(section('Маскировка', [nameR, targetR],
         'Посторонние увидят на этом порту сайт-маску. Он должен работать по HTTPS (TLS 1.3): без него никто не подключится.'));
     },
@@ -72,7 +73,7 @@ function openServerEditor(onChange) {
         await api('PUT', '/api/people-server', {
           subscriptionUrl: subR.getValue(), title: titleR.getValue(),
           enabled: enabledR.getValue(), address: addressR.getValue(), port: toInt(portR.getValue(), 443),
-          serverName: nameR.getValue(), target: targetR.getValue(), transport,
+          serverName: nameR.getValue(), target: targetR.getValue(), transport, hostApps: appsR.getValue(),
         });
         await finish(ctl, 'Применено', onChange);
       } catch (e) {

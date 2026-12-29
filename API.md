@@ -57,7 +57,7 @@ Person (человек) и вход для людей (только в `server_m
   "overrides": {"<id группы>": true},         // отличия от общего набора (people: all)
   "keys": {"<id группы>": "<uuid>"} }         // выдаёт сервер, изменить через API нельзя
 { "enabled": true, "address": "vpn.example.com", "port": 443, "serverName": "vpn.example.com",
-  "target": "vpn.example.com:443", "subscriptionUrl": "https://sub.example.com", "title": "VPN", "transport": "tcp|xhttp", "privateKey": "", "publicKey": "", "shortId": "" }   // ключи создаёт сервер
+  "target": "vpn.example.com:443", "subscriptionUrl": "https://sub.example.com", "title": "VPN", "transport": "tcp|xhttp", "hostApps": true, "privateKey": "", "publicKey": "", "shortId": "" }   // ключи создаёт сервер
 ```
 Изменения людей применяются в работающем xray, без перезапуска. Сайты, которые они открывают, не записываются.
 
@@ -100,6 +100,10 @@ Settings:
                          "usage": {"upload":0,"download":0,"total":0,"expire":0} } },
   "people": { "<id>": { "lastSeen":1791966509, "upRate":0, "downRate":0, "up":0, "down":0,   // байты за 31 день
                         "groups": {"<id группы>": {"up":0,"down":0}} } },
+  "host": { "cpu":3.1, "steal":0, "cores":1, "load":[0.1,0.2,0.1], "memTotal":0, "memUsed":0, "swapTotal":0, "swapUsed":0,
+            "diskTotal":0, "diskUsed":0, "uptime":0, "rxRate":0, "txRate":0, "system":"Ubuntu 24.04", "rebootRequired":false,
+            "entry": {"total":4,"clients":2,"max":3} | null,     // соединения ко входу людей: всего, адресов, больше всего с одного
+            "certificates": [{"name":"example.com","expires":1799141762,"error":""}] } | null,   // null — не Linux
   "events": [ {"ts":1791966509, "level":"info|warn|error", "text":"основной: NL-Reality → DE-Reality"} ]   // последние 20, новые первыми
 }
 ```

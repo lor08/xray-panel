@@ -47,6 +47,7 @@ docker compose up -d --build
 | `panel.yaml` | адрес и порт панели, пользователи (создаётся при первом запуске) |
 | `state.json` | узлы, группы, маршрутизация, настройки |
 | `xray/config.json` | конфиг Xray (генерируется панелью, руками не править) |
+| `apps/`, `apps.json` | копии приложений для людей (Happ, v2rayNG, v2rayN), только в режиме сервера |
 | `geo/*.dat`, `traffic.json`, `people.json`, `tspu.json`, `sources.json` | гео-базы, статистика (общая и по людям), кэш проверок, статус подписок |
 
 Версия Xray задаётся аргументом сборки: `docker compose build --build-arg XRAY_VERSION=26.12.22`.
