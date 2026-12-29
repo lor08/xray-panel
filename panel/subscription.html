@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>$title</title>
+<style>
+  :root { --bg: #f5f6f8; --card: #fff; --text: #16181d; --muted: #5d6470; --accent: #2563eb; --line: #dfe2e8; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111318; --card: #1b1e25; --text: #eceef2; --muted: #a0a7b4; --accent: #6d9bff; --line: #2e333d; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--text); font: 17px/1.5 system-ui, sans-serif; }
+  main { max-width: 440px; margin: 0 auto; }
+  h1 { font-size: 26px; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 18px; margin: 0 0 6px; }
+  p { margin: 0 0 12px; color: var(--muted); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-top: 16px; }
+  .btn { display: block; width: 100%; padding: 14px; border: 1px solid var(--accent); border-radius: 10px; background: none; color: var(--accent); font: inherit; font-weight: 600; text-align: center; text-decoration: none; cursor: pointer; }
+  .btn.main { background: var(--accent); color: var(--bg); }
+  img { display: block; width: 220px; max-width: 100%; margin: 4px auto 0; border-radius: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Здравствуйте, $name!</h1>
+  <p>Это ваша личная ссылка. Не передавайте её другим: по ней подключаются от вашего имени.</p>
+  <section>
+    <h2>Приложение Happ</h2>
+    <p>Установите Happ, затем вернитесь сюда и нажмите кнопку.</p>
+    <a class="btn main" href="happ://add/$url">Добавить в Happ</a>
+  </section>
+  <section>
+    <h2>Другое приложение</h2>
+    <p>v2rayN, v2rayNG и похожие: скопируйте ссылку и добавьте её как подписку.</p>
+    <button class="btn" id="copy" data-url="$url">Скопировать ссылку</button>
+  </section>
+  <section>
+    <h2>На другом устройстве</h2>
+    <p>Отсканируйте код в приложении.</p>
+    <img src="$qr" alt="QR-код со ссылкой">
+  </section>
+</main>
+<script>
+  const button = document.getElementById('copy');
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(button.dataset.url);
+      button.textContent = 'Скопировано';
+    } catch (e) {
+      window.prompt('Скопируйте ссылку:', button.dataset.url);
+    }
+  });
+</script>
+</body>
+</html>

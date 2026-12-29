@@ -35,6 +35,7 @@ Group:
   "fallback": "direct|block",               // куда, если все узлы мертвы
   "pinned": null,                           // id узла или "direct" — ручное закрепление
   "people": "none|all|selected",            // кому из людей доступна; если не none, fallback всегда block
+  "direct": false,                          // людям выдаются сами серверы группы, в обход этого
   "autoFrom": null,                         // {source, profile}: новые серверы этой страны добавляются сами
   "routing": "geo|all",                     // geo: РФ/локальное напрямую; all: всё в группу
   "username": "", "password": "" }          // необязательная SOCKS/HTTP авторизация на порту
@@ -56,7 +57,7 @@ Person (человек) и вход для людей (только в `server_m
   "overrides": {"<id группы>": true},         // отличия от общего набора (people: all)
   "keys": {"<id группы>": "<uuid>"} }         // выдаёт сервер, изменить через API нельзя
 { "enabled": true, "address": "vpn.example.com", "port": 443, "serverName": "vpn.example.com",
-  "target": "vpn.example.com:443", "privateKey": "", "publicKey": "", "shortId": "" }   // ключи создаёт сервер
+  "target": "vpn.example.com:443", "subscriptionUrl": "https://sub.example.com", "title": "VPN", "transport": "tcp|xhttp", "privateKey": "", "publicKey": "", "shortId": "" }   // ключи создаёт сервер
 ```
 Изменения людей применяются в работающем xray, без перезапуска. Сайты, которые они открывают, не записываются.
 
@@ -136,9 +137,12 @@ Settings:
 - `POST   /api/people` Person(без id) → Person
 - `PUT    /api/people/{id}` Person → Person
 - `DELETE /api/people/{id}` → `{ok}`
-- `GET    /api/people/{id}/links` → `{links:[{group, name, link}]}`
-- `POST   /api/people/{id}/reissue` → `{links}` (старые ссылки перестают работать)
+- `GET    /api/people/{id}/links` → `{links:[{group, name, link}], subscription, qr}` (`qr` — data URI)
+- `POST   /api/people/{id}/reissue` → то же (старые ссылки перестают работать)
 - `PUT    /api/people-server` настройки входа → они же
+
+Подписка (отдельный порт `subscription_port`, без входа)
+- `GET /s/{token}` → base64-список ссылок; браузеру — страница с инструкцией. Неизвестный токен → 404
 
 Группы
 - `POST   /api/groups` Group(без id) → Group

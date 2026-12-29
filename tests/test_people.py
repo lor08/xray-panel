@@ -99,6 +99,7 @@ class CountryGroups(unittest.TestCase):
 @unittest.skipUnless(shutil.which("openssl"), "нужен openssl")
 class LivePeople(WithXray):
     """Клиентский xray подключается по выданным ссылкам, выходы двух групп — разные локальные прокси."""
+    transport = "tcp"
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -114,7 +115,7 @@ class LivePeople(WithXray):
             self.mom = self.p.store.add_person({"name": "Мама"})["id"]
         await self.p.apply(configure)
         self.port = free_port()
-        await self.p.set_people_server(SERVER | {"address": "127.0.0.1", "port": self.port,
+        await self.p.set_people_server(SERVER | {"transport": self.transport, "address": "127.0.0.1", "port": self.port,
                                                   "target": f"127.0.0.1:{await self.mask_site()}"})
         await wait_port(self.port)
 
@@ -241,3 +242,8 @@ class LivePeople(WithXray):
         await self.p.apply(lambda: self.p.store.revoke_keys(self.mom))
         self.assertEqual(await self.get(old[0]), "")
         self.assertEqual(await self.get((await self.connect(self.mom))[0]), "exit-A")
+
+
+@unittest.skipUnless(shutil.which("openssl"), "нужен openssl")
+class LivePeopleXhttp(LivePeople):
+    transport = "xhttp"

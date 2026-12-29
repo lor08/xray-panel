@@ -40,6 +40,7 @@ GROUP_DEFAULTS = {
     "nodes": [], "strategy": "priority", "fallback": "direct", "pinned": None,
     "routing": "geo", "username": "", "password": "",
     "people": "none",  # кому из людей доступна: none | all | selected
+    "direct": False,  # людям выдаются сами серверы группы, в обход этого
     "autoFrom": None,  # {"source", "profile"}: новые серверы этой страны добавляются сами
 }
 
@@ -47,12 +48,15 @@ PERSON_DEFAULTS = {
     "name": "", "enabled": True, "note": "",
     "overrides": {},  # id группы → True/False: отличия от общего набора
     "keys": {},  # id группы → UUID, выдаёт панель
+    "token": "",  # секретная часть адреса подписки, выдаёт панель
 }
 
 PEOPLE_SERVER_DEFAULTS = {
     "enabled": False, "port": 443,
     "address": "",  # куда подключаются устройства
     "serverName": "", "target": "",  # маскировка REALITY
+    "transport": "tcp",
+    "subscriptionUrl": "", "title": "VPN",  # адрес и название подписок
     "privateKey": "", "publicKey": "", "shortId": "",
 }
 
@@ -78,6 +82,7 @@ PEOPLE_ACCESS = ("none", "all", "selected")
 FIRST_GROUP_PORT = 7891
 STRATEGIES = ("priority", "leastPing", "random")
 PROTOCOLS = ("vless", "vmess", "trojan", "shadowsocks", "socks", "http")
+PEOPLE_TRANSPORTS = ("tcp", "xhttp")
 NETWORKS = ("tcp", "ws", "grpc", "xhttp", "httpupgrade")
 SECURITIES = ("none", "tls", "reality")
 
@@ -179,6 +184,7 @@ def clean_person(data, pid, groups):
         raise ValidationError("Введите имя")
     p["note"] = str(p["note"]).strip()
     p["enabled"] = bool(p["enabled"])
+    p["token"] = str(p["token"])
     known = {g["id"] for g in groups}
     p["overrides"] = {gid: bool(v) for gid, v in p["overrides"].items() if gid in known}
     p["keys"] = {gid: str(v) for gid, v in p["keys"].items() if gid in known}
@@ -187,7 +193,8 @@ def clean_person(data, pid, groups):
 
 def clean_people_server(data):
     s = _merge(PEOPLE_SERVER_DEFAULTS, data)
-    for key in ("address", "serverName", "target", "privateKey", "publicKey", "shortId"):
+    for key in ("address", "serverName", "target", "privateKey", "publicKey", "shortId",
+                "subscriptionUrl", "title"):
         s[key] = str(s[key]).strip()
     try:
         s["port"] = int(s["port"])
@@ -195,9 +202,15 @@ def clean_people_server(data):
         raise ValidationError("Порт должен быть числом")
     if not 1 <= s["port"] <= 65535:
         raise ValidationError("Порт вне диапазона 1–65535")
+    if s["transport"] not in PEOPLE_TRANSPORTS:
+        raise ValidationError("Неизвестный транспорт")
     s["enabled"] = bool(s["enabled"])
     if s["enabled"] and not (s["address"] and s["serverName"]):
         raise ValidationError("Укажите адрес сервера и домен маскировки")
+    s["subscriptionUrl"] = s["subscriptionUrl"].rstrip("/")
+    if s["subscriptionUrl"] and not s["subscriptionUrl"].startswith("https://"):
+        raise ValidationError("Адрес подписок должен начинаться с https://")
+    s["title"] = s["title"] or PEOPLE_SERVER_DEFAULTS["title"]
     if s["serverName"] and not s["target"]:
         s["target"] = s["serverName"] + ":443"
     return s
@@ -244,6 +257,7 @@ def clean_group(data, gid, node_ids):
     g["nodes"] = seen
     if g["pinned"] not in (None, "direct") and g["pinned"] not in seen:
         g["pinned"] = None
+    g["direct"] = bool(g["direct"])
     g["enabled"] = bool(g["enabled"])
     g["udp"] = bool(g["udp"])
     return g
@@ -470,7 +484,7 @@ class Store:
         return next((p for p in self.people if p["id"] == pid), None)
 
     def add_person(self, data):
-        p = clean_person(data | {"keys": {}}, new_id("p", {x["id"] for x in self.people}), self.groups)
+        p = clean_person(data | {"keys": {}, "token": ""}, new_id("p", {x["id"] for x in self.people}), self.groups)
         self.people.append(p)
         return p
 
@@ -478,7 +492,7 @@ class Store:
         old = self.person(pid)
         if not old:
             raise KeyError(pid)
-        p = clean_person(old | data | {"keys": old["keys"]}, pid, self.groups)
+        p = clean_person(old | data | {"keys": old["keys"], "token": old["token"]}, pid, self.groups)
         self.people[self.people.index(old)] = p
         return p
 
@@ -487,12 +501,13 @@ class Store:
 
     def revoke_keys(self, pid):
         """Старые ссылки человека перестают работать, issue_keys выдаст новые."""
-        self.person(pid)["keys"] = {}
+        self.person(pid).update(keys={}, token="")
 
     def issue_keys(self):
         """Выдать недостающие ключи. Ключ закрытой группы хранится: вернут доступ — ссылка та же."""
         for p in self.people:
-            for g in people.accessible_groups(self.state, p):
+            p["token"] = p["token"] or secrets.token_urlsafe(16)
+            for g in people.keyed_groups(self.state, p):
                 p["keys"].setdefault(g["id"], str(uuid.uuid4()))
 
     # --- группы --------------------------------------------------------------

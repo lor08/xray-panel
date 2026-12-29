@@ -7,6 +7,7 @@ import {
 import { createPageEl } from '../shell.js';
 
 const ACCESS = [['none', 'никому'], ['all', 'всем'], ['selected', 'выбранным']];
+const TRANSPORTS = [['tcp', 'TCP'], ['xhttp', 'XHTTP']];
 const ONLINE_SECONDS = 90;
 
 const people = () => (store.state && store.state.people) || [];
@@ -49,13 +50,19 @@ function openServerEditor(onChange) {
   const addressR = inputRow('Адрес сервера', s.address, { placeholder: 'vpn.example.com', mono: true });
   const portR = inputRow('Порт', s.port || 443, { type: 'number', inputmode: 'numeric' });
   const nameR = inputRow('Домен маскировки', s.serverName, { placeholder: 'vpn.example.com', mono: true });
+  const subR = inputRow('Адрес подписок', s.subscriptionUrl, { placeholder: 'https://sub.example.com', mono: true });
+  const titleR = inputRow('Название', s.title, { placeholder: 'VPN' });
   const targetR = inputRow('Сайт-маска', s.target, { placeholder: 'домен маскировки:443', mono: true });
+  let transport = s.transport || 'tcp';
+  const transportR = selectRow('Транспорт', transport, TRANSPORTS, (value) => { transport = value; });
   openSheet({
     title: 'Вход для людей',
     doneText: 'Сохранить',
     build(body) {
-      body.appendChild(section('', [enabledR, addressR, portR],
-        'После смены адреса или порта людям понадобятся новые ссылки.'));
+      body.appendChild(section('', [enabledR, addressR, portR, transportR],
+        'XHTTP открывает меньше соединений и реже попадает под ограничения, но его поддерживают не все приложения. После смены адреса, порта или транспорта людям нужно обновить подписку.'));
+      body.appendChild(section('Подписки', [subR, titleR],
+        'Название увидят люди в своём приложении.'));
       body.appendChild(section('Маскировка', [nameR, targetR],
         'Посторонние увидят на этом порту сайт-маску. Он должен работать по HTTPS (TLS 1.3): без него никто не подключится.'));
     },
@@ -63,8 +70,9 @@ function openServerEditor(onChange) {
       ctl.setBusy(true);
       try {
         await api('PUT', '/api/people-server', {
+          subscriptionUrl: subR.getValue(), title: titleR.getValue(),
           enabled: enabledR.getValue(), address: addressR.getValue(), port: toInt(portR.getValue(), 443),
-          serverName: nameR.getValue(), target: targetR.getValue(),
+          serverName: nameR.getValue(), target: targetR.getValue(), transport,
         });
         await finish(ctl, 'Применено', onChange);
       } catch (e) {
@@ -121,10 +129,17 @@ function openPersonEditor(person, onChange) {
   });
   const linksBox = h('div');
 
-  const showLinks = (list) => {
+  const showLinks = ({ links: list, subscription, qr }) => {
     clear(linksBox);
+    if (subscription) {
+      linksBox.appendChild(section('Подписка', [
+        h('div', { style: 'padding:14px;text-align:center' },
+          h('img', { attrs: { src: qr, alt: 'QR-код подписки' }, style: 'width:200px;border-radius:8px' })),
+        linkRow({ name: 'Скопировать ссылку', link: subscription }),
+      ], 'Одна ссылка на все страны, список обновляется сам. Если открыть её в браузере, покажется инструкция.'));
+    }
     if (!list.length) return;
-    linksBox.appendChild(section('Ссылки', list.map(linkRow),
+    linksBox.appendChild(section('Отдельные ссылки', list.map(linkRow),
       server().enabled ? 'Ссылки личные: по ним видно, чей это трафик. Нажмите, чтобы скопировать.'
         : 'Вход для людей выключен, ссылки пока не работают.'));
   };
@@ -136,7 +151,7 @@ function openPersonEditor(person, onChange) {
     });
     if (!ok) return;
     try {
-      showLinks((await api('POST', '/api/people/' + person.id + '/reissue')).links);
+      showLinks(await api('POST', '/api/people/' + person.id + '/reissue'));
       await refreshState();
       toast('Ссылки обновлены');
     } catch (e) { alertError(e, 'Не удалось обновить ссылки'); }
@@ -159,7 +174,7 @@ function openPersonEditor(person, onChange) {
       if (locations.length) body.appendChild(section('Доступные страны', locations.map((l) => l.el)));
       if (!person) return;
       body.appendChild(linksBox);
-      api('GET', '/api/people/' + person.id + '/links').then((r) => showLinks(r.links))
+      api('GET', '/api/people/' + person.id + '/links').then(showLinks)
         .catch((e) => alertError(e, 'Не удалось получить ссылки'));
       body.appendChild(section('', [
         row({ icon: 'restart', color: 'var(--orange)', title: 'Выпустить ссылки заново', onClick: reissue }),

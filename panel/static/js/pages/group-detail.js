@@ -164,6 +164,9 @@ export function createDetailPage(ctx) {
     ]);
     const userR = inputRow('Логин', group.username || '', { placeholder: 'не задан' });
     const passR = inputRow('Пароль', group.password || '', { placeholder: 'не задан' });
+    const directR = switchRow('Выдавать серверы напрямую', !!group.direct, null, {
+      sub: 'для людей: в обход этого сервера, с общим ключом сервиса',
+    });
     const enabledR = switchRow('Включена', group.enabled !== false, null);
 
     const saveBtn = h('button.btn', { type: 'button', text: 'Сохранить' });
@@ -171,6 +174,11 @@ export function createDetailPage(ctx) {
       const port = toInt(portR.getValue(), 0);
       if (!nameR.getValue()) { toast('Введите название', 'err'); return; }
       if (port < 1 || port > 65535) { toast('Некорректный порт', 'err'); return; }
+      if (directR.getValue() && !group.direct && !await confirmAction({
+        title: 'Выдавать серверы напрямую?',
+        message: 'Люди получат ваш ключ от сервиса. Отключить его одному человеку нельзя, трафик панель не увидит.',
+        confirmText: 'Выдавать',
+      })) return;
       saveBtn.disabled = true;
       const old = saveBtn.textContent;
       clear(saveBtn); saveBtn.appendChild(h('div.spinner.spinner-white'));
@@ -186,6 +194,7 @@ export function createDetailPage(ctx) {
           username: userR.getValue(),
           password: passR.getValue(),
           enabled: enabledR.getValue(),
+          direct: directR.getValue(),
         }, 'Применено');
         renderAll();
       } catch (e) {
@@ -196,7 +205,7 @@ export function createDetailPage(ctx) {
     });
 
     const sec = section('Настройки',
-      [nameR, portR, listenR, udpR, stratR, group.people === 'none' ? fbR : null, routeR, userR, passR, enabledR],
+      [nameR, portR, listenR, udpR, stratR, group.people === 'none' ? fbR : null, routeR, userR, passR, group.people === 'none' ? null : directR, enabledR],
       'Логин и пароль необязательны — если заданы, порт потребует SOCKS-авторизацию.');
     sec.appendChild(h('div.btn-row', { style: 'margin-top:14px' }, saveBtn));
     return sec;

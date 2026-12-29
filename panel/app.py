@@ -1,5 +1,6 @@
 """HTTP API и раздача фронтенда (FastAPI)."""
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import json
@@ -8,12 +9,13 @@ import secrets
 import time
 
 import httpx
+import uvicorn
 import yaml
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import links, people
+from . import links, people, subscription
 from .core import ApplyError, Panel
 from .store import ValidationError
 
@@ -34,6 +36,8 @@ session_days: 30
 # Режим публичного сервера: панель и порты групп доступны только с самого сервера (через SSH-туннель),
 # а через прокси нельзя попасть на локальные адреса сервера. Требует listen: 127.0.0.1
 server_mode: false
+# Порт подписок на 127.0.0.1 (только в режиме сервера): именно его, а не панель, открывает наружу веб-сервер.
+subscription_port: 2018
 """
 
 
@@ -48,6 +52,7 @@ def load_config():
     cfg.setdefault("port", 2017)
     cfg["users"] = [u for u in (cfg.get("users") or []) if u and u.get("username")]
     cfg.setdefault("session_days", 30)
+    cfg.setdefault("subscription_port", 2018)
     cfg["server_mode"] = bool(cfg.get("server_mode"))
     if cfg["server_mode"] and cfg["listen"] != "127.0.0.1":
         raise SystemExit(f"{CONFIG_PATH}: в режиме сервера укажите listen: 127.0.0.1")
@@ -280,7 +285,13 @@ async def delete_person(pid: str):
 
 @app.get("/api/people/{pid}/links")
 async def person_links(pid: str):
-    return {"links": people.links(panel.store.state, _person_or_404(pid))}
+    return _connection(_person_or_404(pid))
+
+
+def _connection(person):
+    state = panel.store.state
+    url = subscription.url(state, person)
+    return {"links": people.links(state, person), "subscription": url, "qr": subscription.qr(url)}
 
 
 @app.post("/api/people/{pid}/reissue")
@@ -288,7 +299,7 @@ async def reissue_person_keys(pid: str):
     p = _person_or_404(pid)
     await panel.apply(lambda: panel.store.revoke_keys(pid))
     panel.event("info", f"«{p['name']}»: ключи выпущены заново")
-    return {"links": people.links(panel.store.state, _person_or_404(pid))}
+    return _connection(_person_or_404(pid))
 
 
 @app.put("/api/people-server")
@@ -489,12 +500,20 @@ async def index():
 
 START = time.time()
 
+public_server = uvicorn.Server(uvicorn.Config(
+    subscription.create_app(panel), host="127.0.0.1", port=int(CFG["subscription_port"]),
+    log_level="warning", access_log=False))
+public_server.capture_signals = contextlib.nullcontext      # остановкой управляет основной сервер
+
 
 @app.on_event("startup")
 async def startup():
     await panel.start()
+    if panel.server_mode:
+        asyncio.create_task(public_server.serve())
 
 
 @app.on_event("shutdown")
 async def shutdown():
+    public_server.should_exit = True
     await panel.stop()
