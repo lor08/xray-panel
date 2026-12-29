@@ -7,6 +7,7 @@
 API_PORT = 10085
 METRICS_PORT = 10086
 TEST_PORT_BASE = 20100
+LOOPBACK = "127.0.0.1"
 DNS_TAG = "dns-int"  # запросы встроенного DNS
 DNS_IN = "dns-in"  # DNS-сервер для локальной сети
 
@@ -15,30 +16,36 @@ def _split(s):
     return [x.strip() for x in str(s or "").split(",") if x.strip()]
 
 
+def _flat_settings(settings):
+    """vnext/servers → плоский вид: xray 26.12 вложенный формат больше не принимает."""
+    for key in ("vnext", "servers"):
+        if not settings.get(key):
+            continue
+        server = dict(settings[key][0])
+        user = (server.pop("users", None) or [{}])[0]
+        rest = {k: v for k, v in settings.items() if k != key}
+        return rest | server | user
+    return settings
+
+
 def node_outbound(n):
     if n.get("raw"):
-        ob = dict(n["raw"])
-        ob["tag"] = n["id"]
-        return ob
-    p, addr, port = n["protocol"], n["address"], n["port"]
+        return n["raw"] | {"tag": n["id"], "settings": _flat_settings(n["raw"].get("settings") or {})}
+    p = n["protocol"]
+    settings = {"address": n["address"], "port": n["port"]}
     if p == "vless":
-        user = {"id": n["uuid"], "encryption": n["encryption"] or "none"}
+        settings |= {"id": n["uuid"], "encryption": n["encryption"] or "none"}
         if n["flow"]:
-            user["flow"] = n["flow"]
-        settings = {"vnext": [{"address": addr, "port": port, "users": [user]}]}
+            settings["flow"] = n["flow"]
     elif p == "vmess":
-        settings = {"vnext": [{"address": addr, "port": port, "users": [
-            {"id": n["uuid"], "alterId": n["alterId"], "security": n["encryption"] if n["encryption"] not in ("", "none") else "auto"}]}]}
+        settings |= {"id": n["uuid"], "alterId": n["alterId"],
+                     "security": n["encryption"] if n["encryption"] not in ("", "none") else "auto"}
     elif p == "trojan":
-        settings = {"servers": [{"address": addr, "port": port, "password": n["password"]}]}
+        settings["password"] = n["password"]
     elif p == "shadowsocks":
-        settings = {"servers": [{"address": addr, "port": port, "method": n["method"] or "aes-128-gcm",
-                                 "password": n["password"]}]}
-    else:  # socks / http
-        srv = {"address": addr, "port": port}
-        if n["username"]:
-            srv["users"] = [{"user": n["username"], "pass": n["password"]}]
-        settings = {"servers": [srv]}
+        settings |= {"method": n["method"] or "aes-128-gcm", "password": n["password"]}
+    elif n["username"]:  # socks / http
+        settings |= {"user": n["username"], "pass": n["password"]}
 
     ob = {"tag": n["id"], "protocol": p, "settings": settings}
     if p in ("socks", "http") and n["security"] == "none" and n["network"] == "tcp":
@@ -46,7 +53,7 @@ def node_outbound(n):
 
     st = {"network": n["network"], "security": n["security"]}
     if n["security"] == "tls":
-        tls = {"serverName": n["sni"] or (n["host"] or addr)}
+        tls = {"serverName": n["sni"] or n["host"] or n["address"]}
         if n["fingerprint"]:
             tls["fingerprint"] = n["fingerprint"]
         if _split(n["alpn"]):
@@ -68,6 +75,8 @@ def node_outbound(n):
         xs = {"path": n["path"] or "/", "host": n["host"]}
         if n["mode"]:
             xs["mode"] = n["mode"]
+        if n["extra"]:
+            xs["extra"] = n["extra"]
         st["xhttpSettings"] = xs
     elif net == "grpc":
         st["grpcSettings"] = {"serviceName": n["serviceName"]}
@@ -124,8 +133,27 @@ def _dns_rule(servers, target):
     return out
 
 
-def build(state):
-    """Возвращает (config, meta). meta.test_ports: {nid: port}."""
+def nodes_only(nodes):
+    """Минимальный конфиг, чтобы проверить сами узлы через `xray -test`."""
+    return {"outbounds": [node_outbound(n) for n in nodes]}
+
+
+def _direct_outbound(server_mode):
+    settings = {}
+    if server_mode:
+        # Правил маршрутизации мало: чужой домен может указывать на 127.0.0.1.
+        # firewall проверяет IP, к которому xray подключается на самом деле.
+        settings["firewall"] = [{"action": "block", "ip": ["geoip:private"]}]
+    return {"tag": "direct", "protocol": "freedom", "settings": settings,
+            "streamSettings": {"sockopt": {"domainStrategy": "UseIPv4"}}}
+
+
+def build(state, server_mode=False):
+    """Возвращает (config, meta). meta.test_ports: {nid: port}.
+
+    server_mode: панель стоит на публичном сервере — служебные порты только на 127.0.0.1,
+    а локальные адреса сервера недоступны через прокси.
+    """
     settings, routing = state["settings"], state["routing"]
     nodes = [n for n in state["nodes"] if n["enabled"]]
     alive_ids = {n["id"] for n in nodes}
@@ -146,7 +174,8 @@ def build(state):
 
     targets = {}  # gid -> {"balancerTag": ...} | {"outboundTag": ...}
     for g in groups:
-        inbounds.append(_inbound(g["id"], g["listen"], g["port"], g["udp"], g["username"], g["password"]))
+        listen = LOOPBACK if server_mode else g["listen"]
+        inbounds.append(_inbound(g["id"], listen, g["port"], g["udp"], g["username"], g["password"]))
         members = [nid for nid in g["nodes"] if nid in alive_ids]
         if members:
             strategy = {"type": "leastPing"} if g["strategy"] == "leastPing" else {"type": "random"}
@@ -164,10 +193,13 @@ def build(state):
         rules.extend(_dns_rule(settings["dnsDirect"], {"outboundTag": "direct"}))
     rules.extend(_dns_rule(settings["dns"], targets.get(settings["dnsGroup"], {"outboundTag": "direct"})))
     if settings["dnsPort"]:
-        inbounds.append({"tag": DNS_IN, "listen": "0.0.0.0", "port": settings["dnsPort"],
+        inbounds.append({"tag": DNS_IN, "listen": LOOPBACK if server_mode else "0.0.0.0", "port": settings["dnsPort"],
                          "protocol": "dokodemo-door",
                          "settings": {"address": "1.1.1.1", "port": 53, "network": "tcp,udp"}})
         rules.insert(1, {"inboundTag": [DNS_IN], "outboundTag": "dns-out"})
+
+    if server_mode:
+        rules.append({"ip": ["geoip:private"], "outboundTag": "block"})
 
     # глобальные списки — выше гео-правил
     block = _domains(routing["blockDomains"])
@@ -179,7 +211,8 @@ def build(state):
         rules.append({"domain": _domains(routing["directDomains"]), "outboundTag": "direct"})
     if routing["directIPs"]:
         rules.append({"ip": routing["directIPs"], "outboundTag": "direct"})
-    rules.append({"ip": ["geoip:private"], "outboundTag": "direct"})
+    if not server_mode:
+        rules.append({"ip": ["geoip:private"], "outboundTag": "direct"})
     if routing["proxyDomains"]:
         for g in groups:
             rules.append({"inboundTag": [g["id"]], "domain": _domains(routing["proxyDomains"]), **targets[g["id"]]})
@@ -206,8 +239,7 @@ def build(state):
         },
         "dns": {"servers": dns_servers, "queryStrategy": "UseIPv4", "tag": DNS_TAG},
         "inbounds": inbounds,
-        "outbounds": [{"tag": "direct", "protocol": "freedom", "settings": {},
-                       "streamSettings": {"sockopt": {"domainStrategy": "UseIPv4"}}},
+        "outbounds": [_direct_outbound(server_mode),
                       {"tag": "block", "protocol": "blackhole"},
                       {"tag": "dns-out", "protocol": "dns", "settings": {"nonIPQuery": "skip"}}]
                      + [node_outbound(n) for n in nodes],

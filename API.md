@@ -20,6 +20,8 @@ Node (узел / «конфиг»):
   "alpn": "", "allowInsecure": false,
   "publicKey": "", "shortId": "", "spiderX": "",
   "path": "", "host": "", "serviceName": "", "mode": "",
+  "extra": null,                              // дополнительные параметры XHTTP
+  "source": "", "sourceName": "", "missingSince": 0,   // из какой подписки узел (заполняет сервер)
   "raw": null }
 ```
 `raw` — необязательный готовый JSON-объект outbound xray (если задан, остальные поля игнорируются; tag подставит сервер).
@@ -36,6 +38,16 @@ Group:
   "username": "", "password": "" }          // необязательная SOCKS/HTTP авторизация на порту
 ```
 
+Source (подписка с автообновлением):
+```json
+{ "id": "s1a2b3c", "name": "Мой сервис", "enabled": true, "url": "https://…",
+  "userAgent": "v2rayN/7.0", "hwid": "",      // hwid пустой — заголовки устройства не отправляются
+  "interval": 6,                              // часы
+  "group": "" }                               // id группы для новых узлов
+```
+Содержимое: ссылки, base64 или Xray JSON. Узлы сохраняют id, места в группах, `name` (если переименован), `note`
+и `enabled`. Узел, пропавший из подписки, удаляется через 7 дней.
+
 Routing (глобальные правила, применяются ко всем группам, выше гео-правил):
 ```json
 { "directDomains": ["example.ru"], "proxyDomains": ["youtube.com"],
@@ -47,7 +59,8 @@ Settings:
 ```json
 { "probeURL": "https://www.gstatic.com/generate_204", "probeInterval": 30,
   "logLevel": "warning|info|debug|error", "dns": ["https://1.1.1.1/dns-query", "8.8.8.8"],
-  "tspuInterval": 360, "geoipURL": "...", "geositeURL": "..." }
+  "tspuInterval": 360,                        // минуты; 0 — не отправлять адреса узлов на cheburcheck.ru
+  "geoipURL": "...", "geositeURL": "..." }
 ```
 
 ## Эндпоинты
@@ -70,13 +83,15 @@ Settings:
   "nodes": { "<id>": { "alive":true|false|null, "delay":276, "lastError":"", "lastSeen":1791966509, "lastTry":1791966509,
                        "upRate":0, "downRate":0, "up":0, "down":0,
                        "tspu": {"blocked":false, "checkedAt":1791966509, "location":"Дронтен, Нидерланды", "org":"Serverius", "error":""} | null } },
+  "sources": { "<id>": { "lastTry":1791966509, "lastOk":1791966509, "error":"", "count":33, "notes":["…"],
+                         "usage": {"upload":0,"download":0,"total":0,"expire":0} } },
   "events": [ {"ts":1791966509, "level":"info|warn|error", "text":"основной: NL-Reality → DE-Reality"} ]   // последние 20, новые первыми
 }
 ```
 `alive:null` — ещё не проверялся.
 
 Полное состояние
-- `GET /api/state` → `{nodes:[Node], groups:[Group], routing:Routing, settings:Settings}`
+- `GET /api/state` → `{nodes:[Node], groups:[Group], sources:[Source], routing:Routing, settings:Settings}`
 
 Узлы (изменения применяются сразу: генерация конфига → `xray -test` → перезапуск; при ошибке 400 с текстом)
 - `POST   /api/nodes` Node(без id) → Node
@@ -95,6 +110,12 @@ Settings:
              {"name":"ТСПУ / РКН", "ok":true, "detail":"не в реестре (Дронтен, Нидерланды)"} ],
   "logs": ["последние строки журнала xray про этот узел"] }
 ```
+
+Источники
+- `POST   /api/sources` Source(без id) → `{source, status}` (сразу обновляется)
+- `PUT    /api/sources/{id}` Source → `{source, status}` (новые `url`, `userAgent` или `hwid` — сразу обновляется)
+- `DELETE /api/sources/{id}` → `{ok}` (вместе с узлами)
+- `POST   /api/sources/{id}/refresh` → status
 
 Группы
 - `POST   /api/groups` Group(без id) → Group
@@ -133,7 +154,7 @@ Settings:
 - `POST /api/tspu/refresh` → перепроверить все узлы, `{ok}`
 
 Служебное
-- `GET  /api/system` → `{xrayVersion, panelVersion, geo:{geoip:{size,mtime}, geosite:{size,mtime}}, hostname, uptime, authRequired}`
+- `GET  /api/system` → `{xrayVersion, panelVersion, geo:{geoip:{size,mtime}, geosite:{size,mtime}}, hostname, uptime, authRequired, serverMode}`
 - `POST /api/xray/restart` → `{ok}`
 - `GET  /api/xray/config` → сгенерированный config.json xray (для отладки)
 - `POST /api/geo/update` → `{ok, detail}`

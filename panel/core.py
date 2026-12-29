@@ -8,12 +8,15 @@ import time
 
 import httpx
 
-from . import links, xraygen
+from . import feed, xraygen
+from .sources import Sources
 from .store import Store, ValidationError
 from .xray import Xray
 
 SAMPLE = 5            # шаг истории трафика, с
 HISTORY = 720         # точек истории (1 час)
+# В этой версии проверено правило firewall, которое закрывает локальные адреса сервера.
+SERVER_MODE_MIN_XRAY = (26, 12, 22)
 CHEBURCHECK = "https://cheburcheck.ru/api/v1/check"
 
 
@@ -24,15 +27,18 @@ class ApplyError(Exception):
 
 
 class Panel:
-    def __init__(self, data_dir, xray_bin, asset_dir):
+    def __init__(self, data_dir, xray_bin, asset_dir, server_mode=False):
+        self.server_mode = server_mode
         self.data_dir = data_dir
         self.asset_dir = asset_dir
-        self.store = Store(data_dir)
+        # Публичный сервер по умолчанию не рассылает адреса узлов сторонним сервисам.
+        self.store = Store(data_dir, {"tspuInterval": 0} if server_mode else None)
         self.xray = Xray(xray_bin, data_dir, asset_dir, self.event)
         self.xray.line_listeners.append(self._on_line)
         self.lock = asyncio.Lock()
         self.events = collections.deque(maxlen=300)
         self.meta = {"test_ports": {}}
+        self.running_config = None    # с каким конфигом запущен xray
         # мониторинг
         self.observatory = {}
         self.node_rates = {}          # tag -> (up/s, down/s)
@@ -52,23 +58,24 @@ class Panel:
         self._acc_total = [0, 0]
         self._acc_ts = time.time()
         self.totals = collections.defaultdict(lambda: {"up": 0, "down": 0})
-        self.days = self._load_json("traffic.json", {})
+        self.days = self.load_json("traffic.json", {})
         # подключения
         self.recent = collections.deque(maxlen=200)
         self.clients = {}
         self.domains = {}
         # ТСПУ
-        self.tspu = self._load_json("tspu.json", {})
+        self.tspu = self.load_json("tspu.json", {})
+        self.sources = Sources(self)
 
     # --- служебное -----------------------------------------------------------
-    def _load_json(self, name, default):
+    def load_json(self, name, default):
         try:
             with open(os.path.join(self.data_dir, name), encoding="utf-8") as f:
                 return json.load(f)
         except (OSError, ValueError):
             return default
 
-    def _save_json(self, name, data):
+    def save_json(self, name, data):
         path = os.path.join(self.data_dir, name)
         with open(path + ".tmp", "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
@@ -86,27 +93,43 @@ class Panel:
     # --- применение ----------------------------------------------------------
     async def start(self):
         await self.xray.detect_version()
-        config, self.meta = xraygen.build(self.store.state)
+        self._require_safe_xray()
+        config, self.meta = self._build()
         ok, out = await self.xray.test_config(config)
         if not ok:
             self.event("error", "Сохранённый конфиг не прошёл проверку xray: " + out[-300:])
         self.xray.write_config(config)
         await self.xray.start()
+        self.running_config = config
         self.event("info", f"Панель запущена, xray {self.xray.version}")
         asyncio.create_task(self._monitor_loop())
         asyncio.create_task(self._tspu_loop())
         asyncio.create_task(self._persist_loop())
+        asyncio.create_task(self.sources.loop())
 
-    async def apply(self, mutate, restart=True):
-        """Изменить состояние, проверить конфиг xray, сохранить и перезапустить.
+    def _build(self):
+        return xraygen.build(self.store.state, self.server_mode)
 
+    def _require_safe_xray(self):
+        """Старый xray молча пропустил бы правило firewall и открыл локальные порты сервера."""
+        if not self.server_mode:
+            return
+        version = tuple(int(x) for x in self.xray.version.split(".") if x.isdigit())
+        if version < SERVER_MODE_MIN_XRAY:
+            need = ".".join(map(str, SERVER_MODE_MIN_XRAY))
+            raise RuntimeError(f"Для режима сервера нужен xray {need} или новее, найден: {self.xray.version}")
+
+    async def apply(self, mutate, restart=None):
+        """Изменить состояние, проверить конфиг xray, сохранить и применить.
+
+        restart: None — перезапустить xray, только если его конфиг изменился; True/False — явно.
         При ошибке состояние откатывается и бросается ApplyError.
         """
         async with self.lock:
             snap = self.store.snapshot()
             try:
                 result = mutate()
-                config, meta = xraygen.build(self.store.state)
+                config, meta = self._build()
                 ok, out = await self.xray.test_config(config)
                 if not ok:
                     raise ApplyError("xray отклонил конфигурацию", out)
@@ -120,8 +143,11 @@ class Panel:
             self.store.save()
             self.meta = meta
             self.xray.write_config(config)
+            if restart is None:
+                restart = config != self.running_config
             if restart:
                 await self.xray.restart()
+                self.running_config = config
                 self.overrides.clear()
                 self._prev_stats = None
             await self._apply_overrides()
@@ -278,7 +304,7 @@ class Panel:
             await asyncio.sleep(60)
             keep = sorted(self.days)[-31:]
             self.days = {k: self.days[k] for k in keep}
-            self._save_json("traffic.json", self.days)
+            self.save_json("traffic.json", self.days)
 
     # --- журнал подключений --------------------------------------------------
     def _on_line(self, item, acc):
@@ -366,7 +392,7 @@ class Panel:
             "traffic": {"upRate": round(self.total_rate[0]), "downRate": round(self.total_rate[1]),
                         "up": sum(t["up"] for t in self.totals.values()),
                         "down": sum(t["down"] for t in self.totals.values())},
-            "groups": groups, "nodes": nodes, "events": list(self.events)[:20],
+            "groups": groups, "nodes": nodes, "sources": self.sources.status, "events": list(self.events)[:20],
         }
 
     def traffic(self):
@@ -410,16 +436,18 @@ class Panel:
                 self.event("error", f"ТСПУ: адрес {a} попал в реестр РКН!")
             self.tspu[a] = res
             await asyncio.sleep(2)
-        self._save_json("tspu.json", self.tspu)
+        self.save_json("tspu.json", self.tspu)
 
     async def _tspu_loop(self):
         await asyncio.sleep(15)
         while True:
-            try:
-                await self.tspu_refresh()
-            except Exception as e:
-                self.event("warn", f"ТСПУ-проверка: {e}")
-            await asyncio.sleep(self.store.state["settings"]["tspuInterval"] * 60)
+            interval = self.store.state["settings"]["tspuInterval"]
+            if interval:
+                try:
+                    await self.tspu_refresh()
+                except Exception as e:
+                    self.event("warn", f"ТСПУ-проверка: {e}")
+            await asyncio.sleep((interval or 1) * 60)   # выключена — раз в минуту смотрим, не включили ли
 
     # --- импорт --------------------------------------------------------------
     async def import_links(self, text, gid=None):
@@ -434,9 +462,10 @@ class Panel:
                     text = r.text
             except Exception as e:
                 raise ApplyError("Не удалось скачать подписку", str(e))
-        parsed, errors = links.parse_text(text)
-        if not parsed:
-            raise ApplyError("Не найдено ни одной ссылки", "\n".join(errors))
+        try:
+            parsed, errors = feed.parse(text)
+        except feed.FeedError as e:
+            raise ApplyError(str(e))
         added = []
 
         def mutate():
@@ -474,8 +503,8 @@ class Panel:
             steps.append({"name": "DNS", "ok": False, "detail": str(e) or "не разрешается", "ms": _ms(t)})
             verdict = "Имя сервера не разрешается в IP — проверьте адрес или DNS."
 
-        # 2. TCP
-        if ip:
+        # 2. TCP (Hysteria работает по UDP, порт так не проверить)
+        if ip and n["protocol"] != "hysteria":
             t = time.time()
             try:
                 _, w = await asyncio.wait_for(asyncio.open_connection(ip, port), 6)
@@ -512,7 +541,7 @@ class Panel:
                 steps.append({"name": "Через прокси", "ok": False, "detail": _err(e), "ms": _ms(t)})
 
         # 4. ТСПУ
-        if addr:
+        if addr and self.store.state["settings"]["tspuInterval"]:
             tr = await self.tspu_check(addr)
             if tr["blocked"] is not None:
                 self.tspu[addr] = tr

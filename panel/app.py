@@ -31,6 +31,9 @@ users: []
 #  - username: admin
 #    password: sha256:8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918
 session_days: 30
+# Режим публичного сервера: панель и порты групп доступны только с самого сервера (через SSH-туннель),
+# а через прокси нельзя попасть на локальные адреса сервера. Требует listen: 127.0.0.1
+server_mode: false
 """
 
 
@@ -45,13 +48,17 @@ def load_config():
     cfg.setdefault("port", 2017)
     cfg["users"] = [u for u in (cfg.get("users") or []) if u and u.get("username")]
     cfg.setdefault("session_days", 30)
+    cfg["server_mode"] = bool(cfg.get("server_mode"))
+    if cfg["server_mode"] and cfg["listen"] != "127.0.0.1":
+        raise SystemExit(f"{CONFIG_PATH}: в режиме сервера укажите listen: 127.0.0.1")
     return cfg
 
 
 CFG = load_config()
 DATA_DIR = os.environ.get("PANEL_DATA", os.path.dirname(CONFIG_PATH) or "/data")
 ASSET_DIR = os.path.join(DATA_DIR, "geo")
-panel = Panel(DATA_DIR, os.environ.get("XRAY_BIN", "/usr/local/bin/xray"), ASSET_DIR)
+panel = Panel(DATA_DIR, os.environ.get("XRAY_BIN", "/usr/local/bin/xray"), ASSET_DIR,
+              server_mode=CFG["server_mode"])
 sessions = {}   # token -> (user, expires)
 
 app = FastAPI(title="xray-panel", docs_url=None, redoc_url=None, openapi_url=None)
@@ -201,6 +208,38 @@ async def node_test(nid: str):
     return await panel.test_node(nid)
 
 
+# --- источники ----------------------------------------------------------------
+@app.post("/api/sources")
+async def add_source(request: Request):
+    body = await request.json()
+    s = await panel.apply(lambda: panel.store.add_source(body))
+    return {"source": s, "status": await panel.sources.refresh(s["id"])}
+
+
+@app.put("/api/sources/{sid}")
+async def update_source(sid: str, request: Request):
+    body = await request.json()
+    old = panel.store.source(sid)
+    s = await panel.apply(lambda: panel.store.update_source(sid, body))
+    if any(s[key] != old[key] for key in ("url", "userAgent", "hwid")):
+        await panel.sources.refresh(sid)
+    return {"source": s, "status": panel.sources.status.get(sid, {})}
+
+
+@app.delete("/api/sources/{sid}")
+async def delete_source(sid: str):
+    await panel.apply(lambda: panel.store.delete_source(sid))
+    panel.sources.forget(sid)
+    return {"ok": True}
+
+
+@app.post("/api/sources/{sid}/refresh")
+async def refresh_source(sid: str):
+    if not panel.store.source(sid):
+        raise HTTPException(404, "Источник не найден")
+    return await panel.sources.refresh(sid)
+
+
 # --- группы -------------------------------------------------------------------
 @app.post("/api/groups")
 async def add_group(request: Request):
@@ -220,7 +259,7 @@ async def update_group(gid: str, request: Request):
     soft_keys = {"nodes", "pinned", "name"}
     changed = {k for k in body if k in old and body[k] != old[k]}
     soft = (changed <= soft_keys and sorted(body.get("nodes", old["nodes"])) == sorted(old["nodes"]))
-    _, g = await panel.apply(lambda: panel.store.update_group(gid, body), restart=not soft)
+    _, g = await panel.apply(lambda: panel.store.update_group(gid, body), restart=False if soft else None)
     return g
 
 
@@ -322,7 +361,7 @@ async def system():
     return {"xrayVersion": panel.xray.version, "panelVersion": VERSION,
             "geo": {"geoip": _file_info("geoip.dat"), "geosite": _file_info("geosite.dat")},
             "hostname": os.uname().nodename, "uptime": int(time.time() - START),
-            "authRequired": auth_required()}
+            "authRequired": auth_required(), "serverMode": panel.server_mode}
 
 
 @app.post("/api/xray/restart")
@@ -360,7 +399,7 @@ async def geo_update():
         with open(p, "wb") as f:
             f.write(content)
     try:
-        await panel.apply(lambda: None)
+        await panel.apply(lambda: None, restart=True)
     except ApplyError:
         for p in backups:
             os.replace(p + ".bak", p)
@@ -398,3 +437,8 @@ START = time.time()
 @app.on_event("startup")
 async def startup():
     await panel.start()
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    await panel.xray.stop()

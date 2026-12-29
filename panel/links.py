@@ -34,7 +34,29 @@ def _common(qs, n):
     n["host"] = _q(qs, "host")
     n["serviceName"] = _q(qs, "serviceName")
     n["mode"] = _q(qs, "mode")
+    extra = _q(qs, "extra")
+    n["extra"] = json.loads(extra) if extra else None
     return n
+
+
+def _parse_hysteria2(link):
+    u = urlsplit(link)
+    qs = parse_qs(u.query)
+    if _q(qs, "insecure") in ("1", "true") or _q(qs, "pinSHA256"):
+        raise ValueError("Hysteria2 без проверки сертификата или с pinSHA256 не поддерживается")
+    auth = unquote(u.username or "") + (":" + unquote(u.password) if u.password else "")
+    port = u.port or 443
+    tls = {"serverName": _q(qs, "sni", default=u.hostname), "alpn": ["h3"]}
+    stream = {"network": "hysteria", "hysteriaSettings": {"version": 2, "auth": auth},
+              "security": "tls", "tlsSettings": tls}
+    obfs = _q(qs, "obfs")
+    if obfs == "salamander":
+        stream["finalmask"] = {"udp": [{"type": "salamander", "settings": {"password": _q(qs, "obfs-password")}}]}
+    elif obfs not in ("", "none"):
+        raise ValueError(f"неизвестная маскировка {obfs}")
+    return {"name": unquote(u.fragment or ""), "protocol": "hysteria", "address": u.hostname, "port": port,
+            "raw": {"protocol": "hysteria", "settings": {"address": u.hostname, "port": port, "version": 2},
+                    "streamSettings": stream}}
 
 
 def parse_link(link):
@@ -52,6 +74,8 @@ def parse_link(link):
             "path": j.get("path", ""), "host": j.get("host", ""),
             "serviceName": j.get("path", "") if j.get("net") == "grpc" else "",
         }
+    if scheme in ("hysteria2", "hy2"):
+        return _parse_hysteria2(link)
     u = urlsplit(link)
     name = unquote(u.fragment or "")
     qs = parse_qs(u.query)
@@ -146,5 +170,7 @@ def build_link(n):
             q[k] = v
     if n["allowInsecure"]:
         q["allowInsecure"] = "1"
+    if n["extra"]:
+        q["extra"] = json.dumps(n["extra"], separators=(",", ":"))
     secret = quote(n["uuid"] if p == "vless" else n["password"], safe="")
     return f"{p}://{secret}@{host}:{n['port']}?{urlencode(q, quote_via=quote)}#{tag}"

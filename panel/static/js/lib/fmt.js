@@ -141,6 +141,7 @@ export const STATE_LABELS = {
 export const PROTOCOL_LABELS = {
   vless: 'VLESS', vmess: 'VMess', trojan: 'Trojan',
   shadowsocks: 'Shadowsocks', socks: 'SOCKS', http: 'HTTP',
+  hysteria: 'Hysteria2', wireguard: 'WireGuard',
 };
 
 export const SECURITY_LABELS = { none: 'Без TLS', tls: 'TLS', reality: 'Reality' };
@@ -150,11 +151,13 @@ export const NETWORK_LABELS = { tcp: 'TCP', ws: 'WebSocket', grpc: 'gRPC', xhttp
 export function nodeSubtitle(node) {
   const parts = [];
   parts.push(PROTOCOL_LABELS[node.protocol] || String(node.protocol || '').toUpperCase() || '—');
-  const sec = node.security || 'none';
+  // у узла с готовым JSON транспорт и защита описаны в нём самом
+  const stream = node.raw ? (node.raw.streamSettings || {}) : node;
+  const sec = stream.security || 'none';
   if (sec === 'reality') parts.push('Reality');
   else if (sec === 'tls') parts.push('TLS');
   else parts.push('без TLS');
-  parts.push(NETWORK_LABELS[node.network] || String(node.network || 'tcp').toUpperCase());
+  if (node.protocol !== 'hysteria') parts.push(NETWORK_LABELS[stream.network] || String(stream.network || 'tcp').toUpperCase());
   return parts.join(' · ');
 }
 

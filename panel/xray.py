@@ -4,6 +4,7 @@ import collections
 import json
 import os
 import re
+import tempfile
 import time
 import urllib.request
 
@@ -53,14 +54,16 @@ class Xray:
 
     async def test_config(self, config):
         """Проверить конфиг через `xray run -test`. Возвращает (ok, вывод)."""
-        path = self.config_path[:-5] + ".test.json"
-        with open(path, "w") as f:
-            json.dump(config, f, ensure_ascii=False, indent=1)
-        p = await asyncio.create_subprocess_exec(
-            self.binary, "run", "-test", "-c", path, env=self.env(),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-        out, _ = await p.communicate()
-        os.unlink(path)
+        fd, path = tempfile.mkstemp(dir=self.dir, prefix="test-", suffix=".json")
+        try:
+            with open(fd, "w") as f:
+                json.dump(config, f, ensure_ascii=False, indent=1)
+            p = await asyncio.create_subprocess_exec(
+                self.binary, "run", "-test", "-c", path, env=self.env(),
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+            out, _ = await p.communicate()
+        finally:
+            os.unlink(path)
         text = out.decode("utf-8", "replace")
         lines = [ln for ln in text.splitlines() if ln.strip() and not any(s in ln for s in ("Reading config", "[Warning]", "Penetrates Everything", "unified platform"))]
         return p.returncode == 0, "\n".join(lines[-15:])
@@ -101,6 +104,10 @@ class Xray:
             except asyncio.TimeoutError:
                 p.kill()
                 await p.wait()
+
+    async def stop(self):
+        async with self._lock:
+            await self._stop()
 
     async def restart(self):
         async with self._lock:

@@ -28,7 +28,7 @@ const EMPTY = {
   network: 'tcp', security: 'reality',
   sni: '', fingerprint: 'chrome', alpn: '', allowInsecure: false,
   publicKey: '', shortId: '', spiderX: '',
-  path: '', host: '', serviceName: '', mode: '', raw: null,
+  path: '', host: '', serviceName: '', mode: '', extra: null, raw: null,
 };
 
 function show(el, visible) { if (el) el.classList.toggle('hidden', !visible); }
@@ -161,7 +161,8 @@ export function openNodeEditor(node, onSaved) {
     title: isNew ? 'Новый узел' : 'Изменить узел',
     doneText: 'Сохранить',
     build(body) {
-      body.appendChild(section('Основное', [nameR, protoR, addrR, portR]));
+      body.appendChild(section('Основное', [nameR, protoR, addrR, portR],
+        src.source ? 'Узел из подписки: при её обновлении сохранятся только название, заметка и включение.' : null));
       body.appendChild(section('Параметры', [uuidR, flowR, alterIdR, passR, methodR, userR]));
       body.appendChild(section('Транспорт', [netR, pathR, hostR, svcR, modeR]));
       body.appendChild(section('Безопасность', [secR, sniR, fpR, alpnR, insecureR, pubR, sidR, spxR],

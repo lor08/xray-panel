@@ -8,6 +8,7 @@ import { createPageEl } from '../shell.js';
 import { makeSortable, applyOrder } from '../sortable.js';
 import { nodeTableHead, nodeTableRow, refreshNodeRows } from '../lib/nodetable.js';
 import { openNodeEditor } from './node-editor.js';
+import { openSourceEditor, refreshSourceRows, sourcesSection } from './sources.js';
 
 export { createDetailPage } from './node-detail.js';
 
@@ -25,7 +26,7 @@ function importSheet(onDone) {
     doneText: 'Добавить',
     build(body) {
       body.appendChild(section('Ссылки', [h('div', ta)],
-        'По одной ссылке в строке. Поддерживаются vless://, vmess://, trojan://, ss:// и URL подписки.'));
+        'По одной ссылке в строке. Поддерживаются vless://, vmess://, trojan://, ss://, hysteria2://, Xray JSON и URL подписки (загрузится один раз).'));
       if (groups.length) {
         body.appendChild(section('Добавить в группу',
           [h('div.row', h('div.row-main', h('div.row-title', { text: 'Группа' })), sel)]));
@@ -67,11 +68,13 @@ async function addMenu(onDone) {
     title: 'Новый узел',
     message: 'Как добавить узел?',
     actions: [
-      { text: 'Вставить ссылку / подписку', value: 'import' },
+      { text: 'Подписка с автообновлением', value: 'source' },
+      { text: 'Вставить ссылки', value: 'import' },
       { text: 'Заполнить вручную', value: 'manual' },
     ],
   });
-  if (v === 'import') importSheet(onDone);
+  if (v === 'source') openSourceEditor(null, onDone);
+  else if (v === 'import') importSheet(onDone);
   else if (v === 'manual') openNodeEditor(null, onDone);
 }
 
@@ -93,6 +96,8 @@ export function createPage() {
     const st = store.state;
     if (!st) { body.appendChild(skeleton(4)); return; }
     const nodes = st.nodes || [];
+    const sources = sourcesSection(() => render());
+    if (sources) body.appendChild(sources);
     if (!nodes.length) {
       body.appendChild(section('', emptyState('Нет узлов',
         'Добавьте первый, вставив ссылку vless://', 'nodes')));
@@ -126,7 +131,10 @@ export function createPage() {
     });
   }
 
-  const unsub = onStatus(() => refreshNodeRows(body));
+  const unsub = onStatus(() => {
+    refreshNodeRows(body);
+    refreshSourceRows(body, () => render());
+  });
 
   loadState().then(render).catch((e) => {
     clear(body);

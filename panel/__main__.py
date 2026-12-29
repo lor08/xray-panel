@@ -10,6 +10,7 @@ BUNDLED_GEO = os.environ.get("XRAY_BUNDLED_GEO", "/usr/local/share/xray")
 
 
 def main():
+    os.umask(0o077)     # в data лежат ключи узлов и адреса подписок
     os.makedirs(ASSET_DIR, exist_ok=True)
     for name in ("geoip.dat", "geosite.dat"):
         dst = os.path.join(ASSET_DIR, name)

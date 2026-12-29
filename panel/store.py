@@ -13,8 +13,23 @@ NODE_DEFAULTS = {
     "sni": "", "fingerprint": "chrome", "alpn": "", "allowInsecure": False,
     "publicKey": "", "shortId": "", "spiderX": "",
     "path": "", "host": "", "serviceName": "", "mode": "",
+    "extra": None,  # дополнительные параметры XHTTP
     "raw": None,
+    # узел из источника: чей он, как назывался там и когда оттуда пропал
+    "source": "", "sourceName": "", "missingSince": 0,
 }
+
+SOURCE_DEFAULTS = {
+    "name": "", "enabled": True, "url": "", "userAgent": "v2rayN/7.0", "hwid": "",
+    "interval": 6,  # часы
+    "group": "",  # куда добавлять новые узлы ("" — никуда)
+}
+
+# Пропавший из подписки узел держим неделю: сервисы иногда отдают неполный список,
+# а вместе с узлом потерялось бы его место в группах.
+MISSING_NODE_TTL = 7 * 86400
+# Что при обновлении остаётся за пользователем, а не берётся из подписки.
+USER_NODE_FIELDS = ("name", "enabled", "note")
 
 GROUP_DEFAULTS = {
     "name": "", "enabled": True, "listen": "0.0.0.0", "port": 7891, "udp": True,
@@ -107,9 +122,37 @@ def clean_node(data, nid):
             raise ValidationError("Не указан пароль")
         if n["security"] == "reality" and not n["publicKey"]:
             raise ValidationError("Для Reality нужен publicKey")
+    if n["extra"] in ("", {}):
+        n["extra"] = None
+    if n["extra"] is not None and not isinstance(n["extra"], dict):
+        raise ValidationError("extra должен быть JSON-объектом")
     n["enabled"] = bool(n["enabled"])
     n["allowInsecure"] = bool(n["allowInsecure"])
     return n
+
+
+def clean_source(data, sid):
+    s = _merge(SOURCE_DEFAULTS, data)
+    s["id"] = sid
+    for key in ("name", "url", "userAgent", "hwid", "group"):
+        s[key] = str(s[key]).strip()
+    if not s["url"].startswith(("http://", "https://")):
+        raise ValidationError("Адрес подписки должен начинаться с http:// или https://")
+    if not (s["userAgent"] + s["hwid"]).isascii() or not (s["userAgent"] + s["hwid"]).isprintable():
+        raise ValidationError("User-Agent и HWID: только латиница, цифры и знаки")
+    s["userAgent"] = s["userAgent"] or SOURCE_DEFAULTS["userAgent"]
+    s["name"] = s["name"] or "Подписка"
+    try:
+        s["interval"] = max(1, int(s["interval"]))
+    except (TypeError, ValueError):
+        raise ValidationError("Интервал обновления должен быть числом")
+    s["enabled"] = bool(s["enabled"])
+    return s
+
+
+def _endpoint(node):
+    """По этому признаку узнаём тот же сервер после обновления подписки."""
+    return node["protocol"], node["address"], node["port"], node["network"]
 
 
 def clean_group(data, gid, node_ids):
@@ -152,7 +195,8 @@ def clean_settings(data):
     s = _merge(SETTINGS_DEFAULTS, data)
     try:
         s["probeInterval"] = max(5, int(s["probeInterval"]))
-        s["tspuInterval"] = max(10, int(s["tspuInterval"]))
+        interval = int(s["tspuInterval"])
+        s["tspuInterval"] = max(10, interval) if interval > 0 else 0  # 0 — проверка выключена
     except (TypeError, ValueError):
         raise ValidationError("Интервалы должны быть числами")
     if s["logLevel"] not in ("debug", "info", "warning", "error"):
@@ -170,10 +214,10 @@ def clean_settings(data):
 
 
 class Store:
-    def __init__(self, data_dir):
+    def __init__(self, data_dir, initial_settings=None):
         self.path = os.path.join(data_dir, "state.json")
-        self.state = {"nodes": [], "groups": [], "routing": clean_routing({}),
-                      "settings": clean_settings({})}
+        self.state = {"nodes": [], "groups": [], "sources": [], "routing": clean_routing({}),
+                      "settings": clean_settings(initial_settings or {})}
         if os.path.exists(self.path):
             with open(self.path, encoding="utf-8") as f:
                 self.replace(json.load(f), save=False)
@@ -188,6 +232,13 @@ class Store:
     @property
     def groups(self):
         return self.state["groups"]
+
+    @property
+    def sources(self):
+        return self.state["sources"]
+
+    def source(self, sid):
+        return next((s for s in self.sources if s["id"] == sid), None)
 
     def node(self, nid):
         return next((n for n in self.nodes if n["id"] == nid), None)
@@ -223,7 +274,12 @@ class Store:
             ports.add(g["port"])
             groups.append(g)
             gids.add(gid)
-        self.state = {"nodes": nodes, "groups": groups,
+        sources, sids = [], set()
+        for raw in data.get("sources", []):
+            sid = raw.get("id") or new_id("s", sids)
+            sources.append(clean_source(raw, sid))
+            sids.add(sid)
+        self.state = {"nodes": nodes, "groups": groups, "sources": sources,
                       "routing": clean_routing(data.get("routing", {})),
                       "settings": clean_settings(data.get("settings", {}))}
         if save:
@@ -249,6 +305,66 @@ class Store:
             g["nodes"] = [x for x in g["nodes"] if x != nid]
             if g["pinned"] == nid:
                 g["pinned"] = None
+
+    # --- источники -------------------------------------------------------------
+    def add_source(self, data):
+        s = clean_source(data, new_id("s", {x["id"] for x in self.sources}))
+        self.sources.append(s)
+        return s
+
+    def update_source(self, sid, data):
+        old = self.source(sid)
+        if not old:
+            raise KeyError(sid)
+        s = clean_source({**old, **data}, sid)
+        self.sources[self.sources.index(old)] = s
+        return s
+
+    def delete_source(self, sid):
+        """Удаляет источник вместе с его узлами."""
+        for n in [n for n in self.nodes if n["source"] == sid]:
+            self.delete_node(n["id"])
+        self.state["sources"] = [s for s in self.sources if s["id"] != sid]
+
+    def sync_source(self, sid, incoming, now):
+        """Привести узлы источника к списку из подписки, сохранив их id и места в группах."""
+        pairs, fresh, absent = self._match_source_nodes(sid, incoming)
+        for old, data in pairs:
+            self._update_from_source(old, data)
+        added = [self.add_node(data | {"source": sid, "sourceName": data["name"]}) for data in fresh]
+        group = self.group(self.source(sid)["group"])
+        if group:
+            group["nodes"] += [n["id"] for n in added]
+        removed = 0
+        for n in absent:
+            n["missingSince"] = n["missingSince"] or int(now)
+            if now - n["missingSince"] > MISSING_NODE_TTL:
+                self.delete_node(n["id"])
+                removed += 1
+        return {"added": len(added), "removed": removed}
+
+    def _match_source_nodes(self, sid, incoming):
+        """→ (пары старый–новый, новые узлы, пропавшие узлы)."""
+        known = [n for n in self.nodes if n["source"] == sid]
+        waiting = [(data, clean_node(data, "n-new")) for data in incoming]
+        pairs = []
+        # Сначала тот же адрес; затем то же имя — так узел переживает смену адреса.
+        for same in (lambda old, new: _endpoint(old) == _endpoint(new),
+                     lambda old, new: old["sourceName"] == new["name"]):
+            for item in list(waiting):
+                old = next((n for n in known if same(n, item[1])), None)
+                if old:
+                    known.remove(old)
+                    waiting.remove(item)
+                    pairs.append((old, item[0]))
+        return pairs, [data for data, _ in waiting], known
+
+    def _update_from_source(self, old, data):
+        kept = {k: old[k] for k in USER_NODE_FIELDS}
+        if old["name"] == old["sourceName"]:        # пользователь узел не переименовывал
+            kept["name"] = data["name"]
+        n = clean_node(data | kept | {"source": old["source"], "sourceName": data["name"]}, old["id"])
+        self.nodes[self.nodes.index(old)] = n
 
     def reorder(self, key, ids):
         items = self.state[key]

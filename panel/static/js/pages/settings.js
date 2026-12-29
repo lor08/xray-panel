@@ -70,7 +70,7 @@ function routingSection(routing) {
 function probeSection(ctx) {
   const urlR = inputRow('URL проверки', ctx.settings.probeURL || '', { placeholder: 'https://www.gstatic.com/generate_204' });
   const intR = inputRow('Интервал, с', ctx.settings.probeInterval || 30, { type: 'number', inputmode: 'numeric' });
-  const tspuR = inputRow('ТСПУ, мин', ctx.settings.tspuInterval || 360, { type: 'number', inputmode: 'numeric' });
+  const tspuR = inputRow('ТСПУ, мин', ctx.settings.tspuInterval ?? 360, { type: 'number', inputmode: 'numeric' });
   ctx.rows.probeURL = urlR;
   ctx.rows.probeInterval = intR;
   ctx.rows.tspuInterval = tspuR;
@@ -96,7 +96,7 @@ function probeSection(ctx) {
   });
 
   const sec = section('Проверка узлов', [urlR, intR, tspuR],
-    'Интервал — как часто панель измеряет задержку узлов. ТСПУ — как часто проверяется реестр РКН.');
+    'Интервал — как часто панель измеряет задержку узлов. ТСПУ — как часто адреса узлов проверяются в реестре РКН через cheburcheck.ru; 0 — не проверять.');
   sec.appendChild(h('div.btn-row', { style: 'margin-top:14px' }, saveBtn));
   sec.appendChild(h('div.card', { style: 'margin-top:14px' }, refreshRow));
   return sec;

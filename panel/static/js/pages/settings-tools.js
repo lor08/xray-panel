@@ -206,7 +206,7 @@ export function backupSection() {
   });
 
   const sec = section('Резервная копия', [dlRow, upRow],
-    'В копию попадают узлы, группы, правила маршрутизации и настройки.');
+    'В копию попадают узлы, подписки, группы, правила маршрутизации и настройки.');
   sec.appendChild(fileInput);
   return sec;
 }
