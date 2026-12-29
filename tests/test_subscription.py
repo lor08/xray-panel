@@ -38,6 +38,7 @@ class Subscription(unittest.IsolatedAsyncioTestCase):
     async def test_app_gets_list_with_title(self):
         response = await self.http.get("/s/" + self.mom["token"])
         self.assertEqual(base64.b64decode(response.headers["profile-title"][7:]).decode(), "Семья")
+        self.assertEqual(response.headers["ping-type"], "icmp")
         self.assertEqual(await self.names(self.mom), ["Финляндия"])
 
     async def test_browser_gets_page_with_escaped_name(self):

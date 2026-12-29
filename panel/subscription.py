@@ -12,6 +12,8 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 from . import people
 
 UPDATE_HOURS = 6
+# Happ: проверка списка через прокси — это TLS-рукопожатие на каждую страну разом, из-за них провайдер режет связь.
+PING_TYPE = "icmp"
 TITLE_LIMIT = 25    # ограничение Happ
 HEADERS = {
     "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow",
@@ -45,7 +47,8 @@ def create_app(panel):
         links = "\n".join(x["link"] for x in people.links(state, person))
         title = base64.b64encode(state["peopleServer"]["title"][:TITLE_LIMIT].encode()).decode()
         return PlainTextResponse(base64.b64encode(links.encode()).decode(), headers=HEADERS | {
-            "profile-title": "base64:" + title, "profile-update-interval": str(UPDATE_HOURS)})
+            "profile-title": "base64:" + title, "profile-update-interval": str(UPDATE_HOURS),
+            "ping-type": PING_TYPE})
 
     return app
 

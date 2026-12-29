@@ -2,6 +2,7 @@
 
 У человека отдельный ключ на каждую группу (страну): по ключу xray узнаёт и человека, и куда вести трафик.
 """
+import json
 import re
 from urllib.parse import quote, urlencode
 
@@ -9,10 +10,14 @@ from .links import build_link
 
 INBOUND_TAG = "people"
 # TCP открывает TLS-соединение на каждый запрос, XHTTP ведёт много запросов в одном: ТСПУ считает соединения.
+# Без явного предела приложение само решает, сколько соединений открыть: Happ открывал сотни,
+# и провайдер на несколько минут переставал пропускать порт 443 этого сервера.
+SINGLE_CONNECTION = {"xmux": {"maxConnections": 1, "hMaxRequestTimes": "600-900", "hMaxReusableSecs": "1800-3000"}}
 TRANSPORTS = {
     "tcp": {"flow": "xtls-rprx-vision", "stream": {"network": "tcp"}, "query": {"type": "tcp"}},
     "xhttp": {"flow": "", "stream": {"network": "xhttp", "xhttpSettings": {"path": "/"}},
-              "query": {"type": "xhttp", "path": "/", "mode": "auto"}},
+              "query": {"type": "xhttp", "path": "/", "mode": "auto",
+                        "extra": json.dumps(SINGLE_CONNECTION, separators=(",", ":"))}},
 }
 
 

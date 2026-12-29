@@ -247,3 +247,29 @@ class LivePeople(WithXray):
 @unittest.skipUnless(shutil.which("openssl"), "нужен openssl")
 class LivePeopleXhttp(LivePeople):
     transport = "xhttp"
+
+    async def test_parallel_requests_share_one_connection(self):
+        opened = 0
+
+        async def relay(reader, writer):
+            nonlocal opened
+            opened += 1
+            up_reader, up_writer = await asyncio.open_connection("127.0.0.1", self.port)
+
+            async def pump(source, target):
+                try:
+                    while data := await source.read(65536):
+                        target.write(data)
+                        await target.drain()
+                except OSError:
+                    pass
+                finally:
+                    target.close()
+            await asyncio.gather(pump(reader, up_writer), pump(up_reader, writer))
+
+        counter = await asyncio.start_server(relay, "127.0.0.1", 0)
+        self.addCleanup(counter.close)
+        self.p.store.state["peopleServer"]["port"] = counter.sockets[0].getsockname()[1]
+        proxies = await self.connect(self.mom)
+        answers = await asyncio.gather(*(self.get(proxies[0]) for _ in range(20)))
+        self.assertEqual((answers, opened), (["exit-A"] * 20, 1))
