@@ -41,6 +41,8 @@
   .step details { border: 0; padding: 4px 0; } .step summary { color: var(--accent); font-weight: 500; }
   .countries { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 6px 16px; }
   .countries li { margin: 0; overflow-wrap: anywhere; } .countries .bad { color: var(--muted); }
+  .shot { display: block; width: auto; height: auto; max-width: min(100%, 480px); max-height: 560px; margin: 12px 0; border: 1px solid var(--line); border-radius: 12px; }
+  pre { margin: 0; padding: 12px; border-radius: 10px; background: var(--soft); font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .qr { display: block; width: 220px; max-width: 100%; margin: 8px auto 0; border-radius: 10px; }
   .js [data-os], .js [data-app] { display: none; } .js .show { display: block; } .js .step.show { display: grid; }
 </style>
@@ -61,7 +63,7 @@
       <button data-pick="mac">Mac</button>
       <button data-pick="linux">Linux</button>
     </div>
-    <div class="apps" data-os="android windows"><p class="muted">Приложение (если не знаете, оставьте первое):</p>
+    <div class="apps" data-os="android windows linux"><p class="muted">Приложение (если не знаете, оставьте первое):</p>
       <div class="pick" id="apps"><button data-app-pick="happ">Happ<small>самое простое</small></button>
         <button data-app-pick="v2ray" id="second">v2rayNG<small>если Happ не подошёл</small></button></div></div>
   </section>
@@ -85,13 +87,15 @@
     <div class="step" data-os="android" data-app="v2ray"><div class="num">2</div><div><h3>Добавьте VPN в приложение</h3>
       <p>Вернитесь на эту страницу и нажмите:</p>
       <a class="btn main" href="$v2rayng">Добавить в v2rayNG</a>
-      <p>Приложение откроется, в нём появится список стран.</p>
+      <p>Приложение откроется, в нём появится список стран. Если список пуст, нажмите вверху вкладку <span class="key wrap">VPN</span>.</p>
       <details><summary>Ничего не произошло</summary><ol><li>Скопируйте ссылку: <button class="btn copy">Скопировать ссылку</button></li>
         <li>Откройте v2rayNG, нажмите <span class="key">+</span> и выберите <span class="key wrap">Импорт из буфера обмена</span>.</li>
         <li>Если список пуст, откройте меню из трёх точек и нажмите <span class="key">Обновить подписку</span>.</li></ol></details></div></div>
     <div class="step" data-os="android" data-app="v2ray"><div class="num">3</div><div><h3>Включите</h3>
-      <ol><li>Нажмите на строку <span class="key">Авто</span>, чтобы она выделилась.</li><li>Нажмите круглую кнопку внизу экрана.</li>
-        <li>В первый раз телефон спросит про VPN. Нажмите <span class="key">ОК</span>.</li></ol></div></div>
+      <ol><li>Нажмите на строку <span class="key">Авто</span>, чтобы она выделилась.</li><li>Нажмите кнопку с треугольником внизу справа.</li>
+        <li>В первый раз телефон спросит про VPN. Нажмите <span class="key">ОК</span>.</li></ol>
+      <img class="shot" src="$base/help/v2rayng-start.webp" width="540" height="1080" loading="lazy" alt="Строка «Авто» и кнопка с треугольником внизу справа">
+      <p>Кнопка станет оранжевой, внизу появится «Подключено».</p></div></div>
 
     <!-- iPhone -->
     <div class="step" data-os="ios"><div class="num">1</div><div><h3>Установите Happ</h3>
@@ -132,9 +136,35 @@
       <a class="btn main" href="$base/app/happ-mac">Скачать Happ</a>
       <ol><li>Откройте скачанный файл и перетащите значок Happ в папку «Программы».</li><li>Запустите Happ из папки «Программы».</li></ol>
       <details><summary>Mac не разрешает открыть приложение</summary><p>Откройте <span class="key">Системные настройки</span>, раздел <span class="key wrap">Конфиденциальность и безопасность</span>, пролистайте вниз и нажмите <span class="key wrap">Всё равно открыть</span>.</p></details></div></div>
-    <div class="step" data-os="linux"><div class="num">1</div><div><h3>Установите Happ</h3>
+    <div class="step" data-os="linux" data-app="happ"><div class="num">1</div><div><h3>Установите Happ</h3>
       <a class="btn main" href="https://github.com/Happ-proxy/happ-desktop/releases/latest">Открыть загрузки Happ</a>
-      <p>Для Ubuntu, Debian и Mint скачайте Happ.linux.x64.deb, для Fedora — файл .rpm. Подойдёт и v2rayN: скопируйте ссылку ниже и вставьте её в окно программы.</p></div></div>
+      <p>Для Ubuntu, Debian и Mint скачайте Happ.linux.x64.deb, для Fedora — файл .rpm. Откройте скачанный файл и нажмите <span class="key wrap">Установить</span>.</p></div></div>
+    <!-- Linux, v2rayN -->
+    <div class="step" data-os="linux" data-app="v2ray"><div class="num">1</div><div><h3>Скачайте и установите v2rayN</h3>
+      <a class="btn main" href="$base/app/v2rayn-linux">Скачать v2rayN (.deb)</a>
+      <p>Файл подходит для Ubuntu, Debian и Mint на обычном компьютере.</p>
+      <ol><li>Откройте скачанный файл двойным щелчком и нажмите <span class="key wrap">Установить</span>. Компьютер спросит ваш пароль.</li>
+        <li>Найдите v2rayN в списке программ и запустите.</li></ol>
+      <details><summary>Файл не открывается или не ставится</summary><p>Откройте программу «Терминал», вставьте эту строку (Ctrl + Shift + V) и нажмите Enter. Когда вводите пароль, буквы не видны, это нормально.</p>
+        <pre>sudo apt install "$$(xdg-user-dir DOWNLOAD)/v2rayN-linux-64.deb"</pre></details>
+      <details><summary>У меня Fedora или другая система</summary><p>Возьмите подходящий файл <a href="https://github.com/2dust/v2rayN/releases/latest">на странице v2rayN</a>: .rpm для Fedora, архив .zip для остальных.</p></details></div></div>
+    <div class="step" data-os="linux" data-app="v2ray"><div class="num">2</div><div><h3>Включите русский язык</h3>
+      <ol><li>Нажмите три точки справа вверху.</li><li>В строке <span class="key wrap">Language</span> выберите <span class="key wrap">Русский</span>.</li>
+        <li>Закройте программу: <span class="key wrap">Exit</span>, затем <span class="key wrap">Confirm</span>. Запустите её снова.</li></ol>
+      <img class="shot" src="$base/help/v2rayn-language.webp" width="520" height="540" loading="lazy" alt="Три точки справа вверху и пункт «Русский» в списке языков"></div></div>
+    <div class="step" data-os="linux" data-app="v2ray"><div class="num">3</div><div><h3>Добавьте VPN в приложение</h3>
+      <ol><li>Скопируйте ссылку: <button class="btn main copy">Скопировать ссылку</button></li>
+        <li>Щёлкните по пустому месту в окне v2rayN и нажмите <span class="key wrap">Ctrl</span> + <span class="key wrap">V</span>.</li>
+        <li>Вверху откройте <span class="key wrap">Группа подписки</span> и нажмите <span class="key wrap">Обновить все подписки без прокси</span>.</li></ol>
+      <img class="shot" src="$base/help/v2rayn-update.webp" width="480" height="250" loading="lazy" alt="Меню «Группа подписки», пункт «Обновить все подписки без прокси»">
+      <p>Появится список стран. У строки «Авто» должна быть красная метка <span class="key wrap">Активный</span>. Если её нет, нажмите на «Авто» правой кнопкой мыши и выберите <span class="key wrap">Сделать активным</span>. Так же потом меняют страну.</p>
+      <img class="shot" src="$base/help/v2rayn-active.webp" width="393" height="365" loading="lazy" alt="Список стран, строка «Авто» отмечена как активная"></div></div>
+    <div class="step" data-os="linux" data-app="v2ray"><div class="num">4</div><div><h3>Включите</h3>
+      <ol><li>Внизу окна откройте список, где написано <span class="key wrap">Очистить системный прокси</span> (надпись может быть обрезана).</li>
+        <li>Выберите <span class="key wrap">Установить системный прокси</span>. VPN включён.</li>
+        <li>Чтобы выключить, выберите там же <span class="key wrap">Очистить системный прокси</span>.</li></ol>
+      <img class="shot" src="$base/help/v2rayn-proxy.webp" width="480" height="195" loading="lazy" alt="Список внизу окна, пункт «Установить системный прокси»">
+      <details><summary>Браузер работает, а другая программа нет</summary><p>Не все программы слушаются системного прокси. Включите внизу <span class="key wrap">Включить TUN</span> и введите пароль от компьютера: тогда через VPN пойдут все программы. Пароль спросят после каждого запуска v2rayN.</p></details></div></div>
 
     <!-- Happ: общие шаги -->
     <div class="step" data-os="android ios windows mac linux" data-app="happ"><div class="num">2</div><div><h3>Добавьте VPN в Happ</h3>
@@ -148,8 +178,30 @@
         <li data-os="android">В первый раз телефон спросит про VPN. Нажмите <span class="key">ОК</span>.</li>
         <li data-os="ios">В первый раз iPhone спросит про VPN. Нажмите <span class="key">Разрешить</span> и введите код-пароль телефона.</li></ol></div></div>
 
-    <div class="step"><div class="num">4</div><div><h3>Проверьте</h3>
+    <div class="step"><div class="num" id="last">4</div><div><h3>Проверьте</h3>
       <p>Откройте сайт, который раньше не открывался. Потом вернитесь сюда: вверху страницы появится зелёная отметка.</p></div></div>
+  </section>
+
+  <section class="card" data-os="android" data-app="happ">
+    <h2>VPN только для нужных приложений</h2>
+    <p>Если VPN нужен, например, только для YouTube, а банк должен работать без него, поставьте v2rayNG: для него есть инструкция с картинками.</p>
+    <button class="btn" id="to-v2ray">Показать инструкцию для v2rayNG</button>
+  </section>
+  <section class="card" id="only" data-os="android" data-app="v2ray">
+    <h2>VPN только для нужных приложений</h2>
+    <p>Это необязательно. Через VPN пойдут только приложения, которые вы отметите. Банк, Госуслуги и всё остальное будут работать как без VPN.</p>
+    <div class="step"><div class="num">1</div><div><h3>Откройте меню</h3><p>В v2rayNG нажмите три полоски слева вверху.</p><img class="shot" src="$base/help/v2rayng-menu.webp" width="540" height="415" loading="lazy" alt="Три полоски слева вверху"></div></div>
+    <div class="step"><div class="num">2</div><div><h3>Нажмите «Выбор приложений»</h3><img class="shot" src="$base/help/v2rayng-drawer.webp" width="540" height="665" loading="lazy" alt="Пункт «Выбор приложений» в меню"></div></div>
+    <div class="step"><div class="num">3</div><div><h3>Отметьте приложения</h3>
+      <ol><li>Включите переключатель <span class="key wrap">Использовать выбор</span>.</li><li>Переключатель <span class="key wrap">Обход</span> оставьте выключенным.</li>
+        <li>Нажмите лупу вверху и напишите название, например YouTube. Поставьте галочку справа.</li>
+        <li>Так же найдите остальные: Instagram, Telegram и браузер, в котором открываете заблокированные сайты.</li></ol>
+      <img class="shot" src="$base/help/v2rayng-apps.webp" width="540" height="425" loading="lazy" alt="Включён «Использовать выбор», «Обход» выключен, YouTube отмечен галочкой"></div></div>
+    <div class="step"><div class="num">4</div><div><h3>Перезапустите VPN</h3>
+      <p>Вернитесь к списку стран. Если VPN был включён, нажмите оранжевую кнопку, чтобы выключить его, и нажмите ещё раз, чтобы включить. Без этого выбор не подействует.</p><img class="shot" src="$base/help/v2rayng-on.webp" width="540" height="1080" loading="lazy" alt="Оранжевая кнопка внизу справа: VPN включён"></div></div>
+    <details><summary>Нужное приложение не открывается</summary><p>Скорее всего, оно не отмечено. Проверьте галочку и снова перезапустите VPN. Новые приложения сами не отмечаются.</p></details>
+    <details><summary>Хочу наоборот: всё через VPN, кроме банка</summary><p>Включите оба переключателя, <span class="key wrap">Использовать выбор</span> и <span class="key wrap">Обход</span>, и отметьте только банк и другие приложения, которым VPN не нужен. Затем перезапустите VPN.</p></details>
+    <details><summary>Вернуть как было</summary><p>Выключите <span class="key wrap">Использовать выбор</span> и перезапустите VPN: через него снова пойдут все приложения.</p></details>
   </section>
 
   <section class="card">
@@ -188,16 +240,18 @@
     : /Windows/.test(ua) ? 'windows' : /Mac/.test(ua) ? 'mac' : 'linux';
   let app = 'happ';
   function show() {
-    if (os !== 'android' && os !== 'windows') app = 'happ';
+    if (os === 'ios' || os === 'mac') app = 'happ';
     all('[data-os], [data-app]').forEach((el) => el.classList.toggle('show', has(el, 'os', os) && has(el, 'app', app)));
     all('li[data-os]').forEach((el) => { el.style.display = has(el, 'os', os) ? 'list-item' : 'none'; });
     all('[data-pick]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.pick === os));
     all('[data-app-pick]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.appPick === app));
-    document.getElementById('second').firstChild.textContent = os === 'windows' ? 'v2rayN' : 'v2rayNG';
+    document.getElementById('last').textContent = os === 'linux' && app === 'v2ray' ? 5 : 4;
+    document.getElementById('second').firstChild.textContent = os === 'android' ? 'v2rayNG' : 'v2rayN';
   }
   all('[data-pick]').forEach((b) => b.addEventListener('click', () => { os = b.dataset.pick; show(); }));
   all('[data-app-pick]').forEach((b) => b.addEventListener('click', () => { app = b.dataset.appPick; show(); }));
   show();
+  document.getElementById('to-v2ray').addEventListener('click', () => { app = 'v2ray'; show(); document.getElementById('devices').scrollIntoView(); });
 
   /* Копирование */
   all('.copy').forEach((b) => b.addEventListener('click', async () => {

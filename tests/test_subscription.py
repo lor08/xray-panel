@@ -110,6 +110,18 @@ class Subscription(unittest.IsolatedAsyncioTestCase):
         for wrong in ("/s/x/app/happ-android", f"/s/{self.mom['token']}/app/..%2Fstate.json"):
             self.assertEqual((await self.http.get(wrong)).status_code, 404)
 
+    async def test_every_help_image_on_page_opens(self):
+        base = f"/s/{self.mom['token']}"
+        page = (await self.http.get(base, headers=BROWSER)).text
+        images = set(re.findall(r'src="([^"]+/help/[^"]+)"', page))
+        self.assertTrue(images)
+        for path in images:
+            response = await self.http.get(path)
+            self.assertEqual((response.status_code, response.headers["content-type"]), (200, "image/webp"), path)
+        name = next(iter(images)).rsplit("/", 1)[1]
+        for wrong in (f"/s/x/help/{name}", f"{base}/help/..%2Fsubscription.py", f"{base}/help/none.webp"):
+            self.assertEqual((await self.http.get(wrong)).status_code, 404, wrong)
+
     async def test_damaged_app_is_rejected(self):
         async with self.github("sha256:" + "0" * 64) as client:
             with self.assertRaises(ValueError):

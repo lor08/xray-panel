@@ -22,11 +22,13 @@ ONLINE_SECONDS = 90
 TITLE_LIMIT = 25    # ограничение Happ
 HEADERS = {
     "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow",
-    "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'",
+    "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'",
 }
 
 with open(os.path.join(os.path.dirname(__file__), "subscription.html"), encoding="utf-8") as f:
     PAGE = string.Template(f.read())
+HELP_DIR = os.path.join(os.path.dirname(__file__), "help")
+HELP_IMAGES = frozenset(os.listdir(HELP_DIR))
 
 
 def url(state, person):
@@ -68,6 +70,13 @@ def create_app(panel):
         if not path:
             return RedirectResponse(panel.apps.release_page(app_id), headers=HEADERS)
         return FileResponse(path, filename=panel.apps.files[app_id]["name"], headers=HEADERS)
+
+    @app.get("/s/{token}/help/{name}")
+    async def help_image(token: str, name: str):
+        if not _find(panel.store.state, token) or name not in HELP_IMAGES:
+            return _not_found()
+        return FileResponse(os.path.join(HELP_DIR, name), media_type="image/webp",
+                            headers=HEADERS | {"Cache-Control": "private, max-age=86400"})
 
     return app
 

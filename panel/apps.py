@@ -19,6 +19,7 @@ CATALOG = {     # id -> (репозиторий, имя файла)
     "happ-mac": ("Happ-proxy/happ-desktop", r"Happ\.macOS\.universal\.dmg"),
     "v2rayng": ("2dust/v2rayNG", r"v2rayNG_[\d.]+_universal\.apk"),
     "v2rayn": ("2dust/v2rayN", r"v2rayN-windows-64\.zip"),
+    "v2rayn-linux": ("2dust/v2rayN", r"v2rayN-linux-64\.deb"),
 }
 
 

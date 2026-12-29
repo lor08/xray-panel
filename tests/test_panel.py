@@ -4,6 +4,7 @@ import http.server
 import json
 import os
 import shutil
+import random
 import socket
 import tempfile
 import threading
@@ -23,9 +24,15 @@ REJECTED = f"vless://{UUID}@nl.example.com:443?type=tcp&security=reality&pbk=bad
 
 
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """Ниже 32768: порты выше система раздаёт исходящим соединениям и могла бы занять до запуска xray."""
+    while True:
+        port = random.randrange(20000, 32000)
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                pass
 
 
 class Web(http.server.BaseHTTPRequestHandler):

@@ -39,7 +39,7 @@ class Traffic(unittest.TestCase):
     def due(self, h, samples, step=2):
         found = []
         for i, used in enumerate(samples):
-            found = h.watch_traffic({"g": used}, 1000 + i * step)
+            found = h.watch_traffic({"g": used}, {}, 1000 + i * step)
         return dict(found).get("g")
 
     def test_silence_calls_for_fresh_check(self):
@@ -48,6 +48,12 @@ class Traffic(unittest.TestCase):
     def test_answers_or_single_packet_do_not(self):
         self.assertEqual(self.due(checked(), [(500, 0)] * 3 + [(500, 9)] + [(500, 0)] * 2), health.IN_USE)
         self.assertEqual(self.due(checked(), [(500, 0)] + [(0, 0)] * 6), health.IN_USE)
+
+    def test_silent_node_is_seen_behind_answering_proxy(self):
+        h = checked()
+        for i in range(5):
+            found = h.watch_traffic({"g": (500, 39)}, {"n": (500, 0)}, 1000 + i * 2)
+        self.assertIn(("n", health.RECENT), found)
 
     def test_idle_group_is_not_checked(self):
         self.assertIsNone(self.due(checked(), [(500, 500)] + [(0, 0)] * 40))

@@ -284,7 +284,7 @@ class Panel:
         now = time.time()
         self.health.observe(obs)
         self._account(stats, now)
-        self.health.schedule(self.group_usage, now)
+        self.health.schedule(self.group_usage, self.node_rates, now)
         self._note_checks()
         await self._apply_overrides()
 

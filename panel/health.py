@@ -29,7 +29,7 @@ class Health:
         self.panel = panel
         self.results = {}           # tag -> последняя проверка, плановая или своя
         self.last_seen = {}         # tag -> когда узел отвечал
-        self._silence = {}          # gid -> [с какого времени, сколько замеров]
+        self._silence = {}          # группа или узел -> [с какого времени, сколько замеров]
         self._used = {}             # gid -> когда был трафик
         self._retry = {}            # tag -> [когда, пауза]
         self._checking = {}         # tag -> задача
@@ -66,29 +66,30 @@ class Health:
             if tried and (not known or tried > known.ts):
                 self._record(tag, Result(bool(o.get("alive")), o.get("delay"), tried, o.get("last_error_reason") or ""))
 
-    def watch_traffic(self, used, now):
-        """used: gid -> (отправлено, получено) с прошлого замера. Возвращает группы, чей узел пора проверить."""
-        due = []
-        for gid, (up, down) in used.items():
+    def watch_traffic(self, groups, nodes, now):
+        """groups, nodes: id -> (отправлено, получено) с прошлого замера → [(id, насколько свежей проверки хватит)].
+
+        Нужны оба: группа видит запросы, даже если до узла не дозвониться, а узел — что молчит именно он
+        (группе локальный прокси сам отвечает «соединение установлено»).
+        """
+        for gid, (up, down) in groups.items():
             if up or down:
                 self._used[gid] = now
+        for key, (up, down) in {**groups, **nodes}.items():
             if down:
-                self._silence.pop(gid, None)
+                self._silence.pop(key, None)
             elif up:
-                self._silence.setdefault(gid, [now, 0])[1] += 1
-        for gid, last in self._used.items():
-            since, samples = self._silence.get(gid, (now, 0))
-            silent = samples >= 2 and now - since >= SILENCE
-            if silent:
-                self._silence.pop(gid)
-            if silent or now - last < IN_USE:
-                due.append((gid, RECENT if silent else IN_USE))
-        return due
+                self._silence.setdefault(key, [now, 0])[1] += 1
+        silent = [key for key, (since, samples) in self._silence.items() if samples >= 2 and now - since >= SILENCE]
+        for key in silent:
+            del self._silence[key]
+        in_use = [gid for gid, last in self._used.items() if now - last < IN_USE and gid not in silent]
+        return [(key, RECENT) for key in silent] + [(gid, IN_USE) for gid in in_use]
 
     # --- проверки ---------------------------------------------------------------
-    def schedule(self, used, now):
-        for gid, max_age in self.watch_traffic(used, now):
-            tag = self.panel.active.get(gid)
+    def schedule(self, groups, nodes, now):
+        for key, max_age in self.watch_traffic(groups, nodes, now):
+            tag = key if key in nodes else self.panel.active.get(key)
             result = self.results.get(tag)
             # Нерабочий ждёт своей перепроверки по расписанию.
             if self.panel.store.node(tag) and (not result or result.alive and now - result.ts >= max_age):

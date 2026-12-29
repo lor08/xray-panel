@@ -7,10 +7,11 @@ import ssl
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import httpx
 
-from panel import people, xraygen
+from panel import health, people, xraygen
 from panel.store import Store, ValidationError
 from tests.test_panel import GEO, XRAY, WithXray, free_port, wait_port
 
@@ -100,6 +101,7 @@ class CountryGroups(unittest.TestCase):
 class LivePeople(WithXray):
     """Клиентский xray подключается по выданным ссылкам, выходы двух групп — разные локальные прокси."""
     transport = "tcp"
+    frozen = ()
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -138,6 +140,8 @@ class LivePeople(WithXray):
         async def handle(reader, writer):
             try:
                 head = (await reader.readuntil(b"\r\n\r\n")).decode()
+                if name in self.frozen:
+                    await asyncio.sleep(30)
                 if head.startswith("CONNECT"):
                     writer.write(b"HTTP/1.1 200 OK\r\n\r\n")
                     head = (await reader.readuntil(b"\r\n\r\n")).decode()
@@ -190,6 +194,24 @@ class LivePeople(WithXray):
         status = self.p.status()["people"][self.mom]
         self.assertGreater(status["down"], 0)
         self.assertEqual(set(status["groups"]), set(self.gids))
+
+    async def test_people_leave_frozen_server(self):
+        self.p.store.state["settings"]["probeURL"] = "http://probe.example/"
+        nodes = [n["id"] for n in self.p.store.nodes]
+        await self.p.apply(lambda: self.p.store.update_group(self.gids[0], {"nodes": nodes}))
+        proxy = (await self.connect(self.mom))[0]
+        self.assertEqual(await self.get(proxy), "exit-A")
+        self.frozen = ("exit-A",)
+        self.addCleanup(self.p.health.stop)
+        with mock.patch.multiple(health, SILENCE=1, PROBE_TIMEOUT=1, RECENT=0):
+            for _ in range(8):
+                page = asyncio.create_task(self.get(proxy))
+                while not page.done():
+                    await self.p._tick()
+                    await asyncio.sleep(0.3)
+                if page.result():
+                    break
+        self.assertEqual(page.result(), "exit-B")
 
     async def test_visited_sites_are_not_logged(self):
         proxies = await self.connect(self.mom)
