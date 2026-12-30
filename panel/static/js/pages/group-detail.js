@@ -2,7 +2,7 @@
 import {
   h, clear, api, go, onStatus, store, loadState, refreshState, groupById, nodeById,
   STRATEGY_LABELS, STATE_LABELS, fmtRate,
-  section, row, dot, pill, delayEl, inputRow, switchRow, segmentedRow, emptyState, skeleton, icon,
+  section, row, dot, pill, delayEl, inputRow, switchRow, segmentedRow, selectRow, emptyState, skeleton, icon,
   openSheet, toast, alertError, confirmAction, copyRow, toInt,
 } from '../core.js';
 import { createPageEl } from '../shell.js';
@@ -164,9 +164,12 @@ export function createDetailPage(ctx) {
     ]);
     const userR = inputRow('Логин', group.username || '', { placeholder: 'не задан' });
     const passR = inputRow('Пароль', group.password || '', { placeholder: 'не задан' });
-    const directR = switchRow('Выдавать серверы напрямую', !!group.direct, null, {
+    const directR = switchRow('Выдавать серверы напрямую', !!group.direct, (on) => backupR.classList.toggle('hidden', !on), {
       sub: 'для людей: в обход этого сервера, с общим ключом сервиса',
     });
+    const backupR = selectRow('Запасной путь для', group.backupFor || '', [['', 'нет']].concat(
+      store.state.groups.filter((g) => !g.direct && g.people !== 'none').map((g) => [g.id, g.name])));
+    backupR.classList.toggle('hidden', !group.direct);
     const enabledR = switchRow('Включена', group.enabled !== false, null);
 
     const saveBtn = h('button.btn', { type: 'button', text: 'Сохранить' });
@@ -195,6 +198,7 @@ export function createDetailPage(ctx) {
           password: passR.getValue(),
           enabled: enabledR.getValue(),
           direct: directR.getValue(),
+          backupFor: directR.getValue() ? backupR.getValue() || null : null,
         }, 'Применено');
         renderAll();
       } catch (e) {
@@ -205,8 +209,10 @@ export function createDetailPage(ctx) {
     });
 
     const sec = section('Настройки',
-      [nameR, portR, listenR, udpR, stratR, group.people === 'none' ? fbR : null, routeR, userR, passR, group.people === 'none' ? null : directR, enabledR],
-      'Логин и пароль необязательны — если заданы, порт потребует SOCKS-авторизацию.');
+      [nameR, portR, listenR, udpR, stratR, group.people === 'none' ? fbR : null, routeR, userR, passR, group.people === 'none' ? null : directR,
+        group.people === 'none' ? null : backupR, enabledR],
+      'Логин и пароль необязательны — если заданы, порт потребует SOCKS-авторизацию.'
+        + (group.direct ? ' Запасной путь: человек увидит пункт «Страна + эта группа». Его приложение само перейдёт сюда, если этот сервер не отвечает.' : ''));
     sec.appendChild(h('div.btn-row', { style: 'margin-top:14px' }, saveBtn));
     return sec;
   }

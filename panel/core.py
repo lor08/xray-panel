@@ -503,10 +503,16 @@ class Panel:
             "people": self._people_status(), "host": self.host.snapshot, "events": list(self.events)[:20],
         }
 
+    def is_alive(self, node_id):
+        return bool(self.health.alive(node_id))
+
     def person_view(self, person):
         """То, что человек видит на своей странице подписки."""
         status = self._people_status()[person["id"]]
+        names = {g["id"]: g["name"] for g in self.store.groups}
         return {"lastSeen": status["lastSeen"], "used": status["up"] + status["down"],
+                "reserves": [people.backup_name({"name": names[gid]}, backup)
+                             for gid, found in people.backups(self.store.state, person).items() for backup in found],
                 "countries": [{"name": g["name"], "ok": bool(g["direct"] or self.store.node(self.active.get(g["id"])))}
                               for g in people.accessible_groups(self.store.state, person)]}
 

@@ -36,6 +36,7 @@ Group:
   "pinned": null,                           // id узла или "direct" — ручное закрепление
   "people": "none|all|selected",            // кому из людей доступна; если не none, fallback всегда block
   "direct": false,                          // людям выдаются сами серверы группы, в обход этого
+  "backupFor": null,                        // только при direct: id группы, для которой это запасной путь на устройстве человека
   "autoFrom": null,                         // {source, profile}: новые серверы этой страны добавляются сами
   "routing": "geo|all",                     // geo: РФ/локальное напрямую; all: всё в группу
   "username": "", "password": "" }          // необязательная SOCKS/HTTP авторизация на порту

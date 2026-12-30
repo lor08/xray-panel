@@ -69,6 +69,12 @@ class SourceSync(unittest.TestCase):
         self.store.delete_source(self.sid)
         self.assertEqual([n["id"] for n in self.store.nodes], [own["id"]])
 
+    def test_reserve_link_is_dropped_with_its_group(self):
+        reserve = self.store.add_group({"name": "БС", "port": 2, "direct": True, "backupFor": self.group["id"]})
+        self.assertEqual(reserve["backupFor"], self.group["id"])
+        self.store.delete_group(self.group["id"])
+        self.assertIsNone(self.store.group(reserve["id"])["backupFor"])
+
     def test_state_reloads(self):
         self.store.save()
         self.assertEqual(Store(self.dir).state, self.store.state)

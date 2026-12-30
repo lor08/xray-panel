@@ -41,6 +41,7 @@ GROUP_DEFAULTS = {
     "routing": "geo", "username": "", "password": "",
     "people": "none",  # кому из людей доступна: none | all | selected
     "direct": False,  # людям выдаются сами серверы группы, в обход этого
+    "backupFor": None,  # id группы, которую эта подстраховывает на устройстве человека (только при direct)
     "autoFrom": None,  # {"source", "profile"}: новые серверы этой страны добавляются сами
 }
 
@@ -260,6 +261,7 @@ def clean_group(data, gid, node_ids):
     if g["pinned"] not in (None, "direct") and g["pinned"] not in seen:
         g["pinned"] = None
     g["direct"] = bool(g["direct"])
+    g["backupFor"] = str(g["backupFor"]) if g["direct"] and g["backupFor"] else None
     g["enabled"] = bool(g["enabled"])
     g["udp"] = bool(g["udp"])
     return g
@@ -540,6 +542,9 @@ class Store:
 
     def delete_group(self, gid):
         self.state["groups"] = [g for g in self.groups if g["id"] != gid]
+        for g in self.groups:
+            if g["backupFor"] == gid:
+                g["backupFor"] = None
         for p in self.people:
             p["overrides"].pop(gid, None)
             p["keys"].pop(gid, None)

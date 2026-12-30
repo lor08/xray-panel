@@ -12,7 +12,7 @@ import segno
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
-from . import people
+from . import client_config, people
 from .apps import CATALOG
 
 UPDATE_HOURS = 6
@@ -51,11 +51,15 @@ def create_app(panel):
             return _not_found()
         if _is_browser(request):
             return HTMLResponse(_page(state, person, panel), headers=HEADERS)
-        links = "\n".join(x["link"] for x in people.links(state, person))
         title = base64.b64encode(state["peopleServer"]["title"][:TITLE_LIMIT].encode()).decode()
-        return PlainTextResponse(base64.b64encode(links.encode()).decode(), headers=HEADERS | {
-            "profile-title": "base64:" + title, "profile-update-interval": str(UPDATE_HOURS),
-            "ping-type": PING_TYPE})
+        headers = HEADERS | {"profile-title": "base64:" + title, "profile-update-interval": str(UPDATE_HOURS),
+                             "ping-type": PING_TYPE}
+        agent = request.headers.get("user-agent", "")
+        if client_config.supports(agent) and client_config.needed(state, person):
+            nested = agent.lower().startswith("happ/")
+            return JSONResponse(client_config.build(state, person, panel.is_alive, nested), headers=headers)
+        links = "\n".join(x["link"] for x in people.links(state, person))
+        return PlainTextResponse(base64.b64encode(links.encode()).decode(), headers=headers)
 
     @app.get("/s/{token}/status")
     async def status(token: str):

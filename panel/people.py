@@ -36,6 +36,21 @@ def keyed_groups(state, person):
     return [g for g in accessible_groups(state, person) if not g["direct"]]
 
 
+def backups(state, person):
+    """id группы → запасные группы для неё из тех, что человеку доступны."""
+    groups = accessible_groups(state, person)
+    own = {g["id"] for g in groups if not g["direct"]}
+    found = {}
+    for g in groups:
+        if g["direct"] and g["backupFor"] in own:
+            found.setdefault(g["backupFor"], []).append(g)
+    return found
+
+
+def backup_name(group, backup):
+    return f"{group['name']} + {backup['name']}"
+
+
 def email(person_id, group_id):
     """Имя ключа в xray: по нему работают маршруты и счётчики."""
     return f"{person_id}@{group_id}"
@@ -80,9 +95,15 @@ def links(state, person):
             for item in (_direct_links(state, group) if group["direct"] else [_own_link(state, person, group)])]
 
 
+def direct_nodes(state, group):
+    """Серверы группы в порядке приоритета."""
+    nodes = {n["id"]: n for n in state["nodes"] if n["enabled"]}
+    return [nodes[i] for i in group["nodes"] if i in nodes]
+
+
 def _direct_links(state, group):
     """Сами серверы группы, в обход этого: ключ сервиса общий, личного отключения нет."""
-    nodes = [n for n in state["nodes"] if n["id"] in group["nodes"] and n["enabled"]]
+    nodes = direct_nodes(state, group)
     items = []
     for n in nodes:
         name = n["name"] if len(nodes) > 1 else group["name"]
@@ -90,6 +111,22 @@ def _direct_links(state, group):
         if link:
             items.append({"group": group["id"], "name": name, "link": link})
     return items
+
+
+def own_outbound(state, person, group):
+    """То же подключение, что в ссылке, но в виде выхода xray."""
+    server, transport = state["peopleServer"], _transport(state)
+    settings = {"address": server["address"], "port": server["port"],
+                "id": person["keys"][group["id"]], "encryption": "none"}
+    if transport["flow"]:
+        settings["flow"] = transport["flow"]
+    stream = dict(transport["stream"])
+    if stream["network"] == "xhttp":
+        stream["xhttpSettings"] = stream["xhttpSettings"] | {"mode": "auto", "extra": SINGLE_CONNECTION}
+    return {"protocol": "vless", "settings": settings, "streamSettings": stream | {
+        "security": "reality", "realitySettings": {
+            "serverName": server["serverName"], "fingerprint": "chrome",
+            "publicKey": server["publicKey"], "shortId": server["shortId"]}}}
 
 
 def _own_link(state, person, group):

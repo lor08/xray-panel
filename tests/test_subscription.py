@@ -29,10 +29,10 @@ class Subscription(unittest.IsolatedAsyncioTestCase):
         self.direct = self.store.add_group({"name": "БС", "port": 2, "people": "selected", "direct": True, "nodes": nodes})
         self.mom = self.store.add_person({"name": "<b>Мама"})
         self.store.issue_keys()
-        self.view = {"lastSeen": None, "used": 0, "countries": [{"name": "</script><b>", "ok": True}]}
+        self.view = {"lastSeen": None, "used": 0, "countries": [{"name": "</script><b>", "ok": True}], "reserves": []}
         self.panel = types.SimpleNamespace(store=self.store, data_dir=tmp.name, events=[],
                                            load_json=lambda name, default: default, save_json=lambda name, data: None,
-                                           person_view=lambda person: self.view)
+                                           person_view=lambda person: self.view, is_alive=lambda node: True)
         self.panel.event = lambda level, text: self.panel.events.append(text)
         self.panel.apps = Apps(self.panel)
         app = subscription.create_app(self.panel)
@@ -79,6 +79,41 @@ class Subscription(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.names(self.mom), ["Финляндия"])
         self.assertEqual(await self.names(dad), ["Финляндия", "БС 1", "БС 2"])
         self.assertNotIn(self.direct["id"], dad["keys"])
+
+    async def configs(self, person, agent):
+        response = await self.http.get("/s/" + person["token"], headers={"User-Agent": agent})
+        return response.json() if response.headers["content-type"] == "application/json" else None
+
+    async def test_reserve_path_only_for_those_who_have_it(self):
+        country = self.store.groups[0]
+        self.store.update_group(self.direct["id"], {"backupFor": country["id"]})
+        dad = self.store.add_person({"name": "Папа", "overrides": {self.direct["id"]: True}})
+        self.store.issue_keys()
+        for agent in ("Happ/3.13.0", "v2rayNG/2.3.15", "v2rayN/7.25.6"):
+            self.assertIsNone(await self.configs(self.mom, agent), agent)
+            names = [c["remarks"] for c in await self.configs(dad, agent)]
+            self.assertEqual(names, ["Финляндия", "Финляндия + БС", "БС"], agent)
+        self.assertIsNone(await self.configs(dad, "Streisand/1.0"))
+        self.assertNotIn("service-key", (await self.http.get("/s/" + self.mom["token"])).text)
+
+    async def test_silent_reserve_servers_go_last(self):
+        first, second = self.direct["nodes"]
+        self.panel.is_alive = lambda node: node == second
+        self.store.update_group(self.direct["id"], {"backupFor": self.store.groups[0]["id"]})
+        dad = self.store.add_person({"name": "Папа", "overrides": {self.direct["id"]: True}})
+        self.store.issue_keys()
+        mixed = (await self.configs(dad, "v2rayNG/2.3.15"))[1]
+        servers = [o["settings"]["address"] for o in mixed["outbounds"] if o["tag"].startswith("reserve-")]
+        self.assertEqual(servers, ["2.example.com", "1.example.com"])
+
+    async def test_happ_gets_nested_server_settings(self):
+        self.store.update_group(self.direct["id"], {"backupFor": self.store.groups[0]["id"]})
+        dad = self.store.add_person({"name": "Папа", "overrides": {self.direct["id"]: True}})
+        self.store.issue_keys()
+        for agent, key in (("Happ/3.13.0", "vnext"), ("v2rayN/7.25.6", "address")):
+            for config in await self.configs(dad, agent):
+                proxies = [o for o in config["outbounds"] if o["protocol"] == "vless"]
+                self.assertTrue(proxies and all(key in o["settings"] for o in proxies), agent)
 
     async def test_status_shows_live_connection(self):
         path = f"/s/{self.mom['token']}/status"
