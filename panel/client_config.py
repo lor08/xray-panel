@@ -15,8 +15,7 @@ BACKUP_LIMIT = 3
 # сервер лишь до следующей проверки, открытые соединения при этом не рвутся.
 PROBE = {"destination": "https://www.gstatic.com/generate_204", "interval": "20s", "sampling": 1, "timeout": "5s"}
 
-OWN, RESERVE, TO_RESERVE = "own", "reserve-", "to-reserve"
-MAIN_BALANCER, RESERVE_BALANCER, RESERVE_IN = "main", "reserve", "reserve-in"
+OWN, RESERVE = "own", "reserve-"
 LOCAL_IPS = ["10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
              "224.0.0.0/4", "fc00::/7", "fe80::/10"]
 SECURE_DNS, RUSSIAN_DNS = "https://1.1.1.1/dns-query", "77.88.8.8"
@@ -88,26 +87,29 @@ def _config(name, own=None, reserve=()):
         "routing": {"domainStrategy": "AsIs", "rules": rules},
     }
     if reserve:
-        _add_balancers(config, bool(own))
+        _try_in_order(config, [o["tag"] for o in ([own] if own else []) + reserve])
     else:
         rules.append({"network": "tcp,udp", "outboundTag": OWN})
     return config
 
 
-def _add_balancers(config, with_own):
-    routing = config["routing"]
-    reserve = {"tag": RESERVE_BALANCER, "selector": [RESERVE], "strategy": {"type": "leastPing"},
-               "fallbackTag": OWN if with_own else f"{RESERVE}0."}
-    if with_own:
-        # Запасной путь балансировщика — всегда один выход, поэтому ко второму балансировщику идём через loopback.
-        config["outbounds"].append({"tag": TO_RESERVE, "protocol": "loopback", "settings": {"inboundTag": RESERVE_IN}})
-        routing["rules"].insert(0, {"inboundTag": [RESERVE_IN], "balancerTag": RESERVE_BALANCER})
-        routing["balancers"] = [{"tag": MAIN_BALANCER, "selector": [OWN], "strategy": {"type": "leastPing"},
-                                 "fallbackTag": TO_RESERVE}, reserve]
-    else:
-        routing["balancers"] = [reserve]
-    routing["rules"].append({"network": "tcp,udp", "balancerTag": MAIN_BALANCER if with_own else RESERVE_BALANCER})
-    config["burstObservatory"] = {"subjectSelector": [OWN, RESERVE] if with_own else [RESERVE], "pingConfig": PROBE}
+def _try_in_order(config, tags):
+    """Трафик идёт в первый ответивший выход по порядку: самый быстрый запасной сервер не обязательно надёжный.
+
+    Балансировщик умеет запасной выход, но только один, поэтому каждый следующий подключён через loopback.
+    """
+    rules, balancers = config["routing"]["rules"], []
+    for i, tag in enumerate(tags):
+        following = f"next-{i + 1}"
+        last = i == len(tags) - 1
+        balancers.append({"tag": f"try-{i}", "selector": [tag], "strategy": {"type": "leastPing"},
+                          "fallbackTag": tags[0] if last else following})
+        if not last:
+            config["outbounds"].append({"tag": following, "protocol": "loopback", "settings": {"inboundTag": following}})
+            rules.insert(i, {"inboundTag": [following], "balancerTag": f"try-{i + 1}"})
+    rules.append({"network": "tcp,udp", "balancerTag": "try-0"})
+    config["routing"]["balancers"] = balancers
+    config["burstObservatory"] = {"subjectSelector": tags, "pingConfig": PROBE}
 
 
 def _inbound(protocol, port, settings):

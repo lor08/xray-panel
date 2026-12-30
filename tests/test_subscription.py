@@ -105,6 +105,8 @@ class Subscription(unittest.IsolatedAsyncioTestCase):
         mixed = (await self.configs(dad, "v2rayNG/2.3.15"))[1]
         servers = [o["settings"]["address"] for o in mixed["outbounds"] if o["tag"].startswith("reserve-")]
         self.assertEqual(servers, ["2.example.com", "1.example.com"])
+        chain = [(b["selector"], b["fallbackTag"]) for b in mixed["routing"]["balancers"]]
+        self.assertEqual(chain, [(["own"], "next-1"), (["reserve-0."], "next-2"), (["reserve-1."], "own")])
 
     async def test_happ_gets_nested_server_settings(self):
         self.store.update_group(self.direct["id"], {"backupFor": self.store.groups[0]["id"]})
